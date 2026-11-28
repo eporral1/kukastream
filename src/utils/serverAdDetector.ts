@@ -32,6 +32,22 @@ export interface VideoAdsAnalysisResult {
 const CACHE_VERSION = 'ads_v1';
 let adsTableInitialized = false;
 const inFlightAnalyses = new Map<string, Promise<VideoAdsAnalysisResult>>();
+const inFlightControllers = new Map<string, AbortController>();
+
+export function cancelVideoAdsAnalysis(videoId: string): boolean {
+  const cleanId = String(videoId || '').trim();
+  if (!cleanId) return false;
+  let cancelledAny = false;
+  for (const [key, controller] of inFlightControllers.entries()) {
+    if (key === cleanId || key.startsWith(`${cleanId}:`)) {
+      controller.abort();
+      inFlightControllers.delete(key);
+      inFlightAnalyses.delete(key);
+      cancelledAny = true;
+    }
+  }
+  return cancelledAny;
+}
 
 async function ensureAdsTable(): Promise<void> {
   if (adsTableInitialized) return;
@@ -273,14 +289,55 @@ function detectAdsHeuristically(blocks: CompactBlock[]): DetectedAd[] {
   return merged;
 }
 
+// Ordered from the highest-capability / deepest-reasoning Gemini models down to fast fallbacks
+const AD_DETECTOR_CANDIDATE_MODELS = [
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-argon',
+  'gemini-3.1-pro-preview',
+  'gemini-2.5-pro',
+  'gemini-4-hydrogen',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+];
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new Error('ANALYSIS_ABORTED'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new Error('ANALYSIS_ABORTED'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
- * Runs ONE single Gemini text call (per segment if > 110k chars) over the native YouTube captions
+ * Runs Gemini text analysis (per segment if > 90k chars) over the native YouTube captions
  * to detect every real commercial ad, PNT, sponsorship, promo code, or spot.
+ * Starts with the best available model and automatically switches to the next model on error.
  */
 async function detectAdsWithGemini(
   blocks: CompactBlock[],
-  videoTitle?: string
+  videoTitle?: string,
+  signal?: AbortSignal
 ): Promise<{ ads: DetectedAd[]; model: string } | null> {
+  if (signal?.aborted) {
+    throw new Error('ANALYSIS_ABORTED');
+  }
   const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   if (!apiKey) return null;
 
@@ -334,12 +391,15 @@ async function detectAdsWithGemini(
     required: ['ads'],
   };
 
-  // Prefer gemini-3.1-flash-lite first (fast + generous free-tier quota), then gemini-4-hydrogen
-  const candidateModels = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-3-flash-preview'];
   let workingModel: string | null = null;
+  const permanentlyFailedModels = new Set<string>();
   const allAds: DetectedAd[] = [];
 
   for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+    if (signal?.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
+
     const segBlocks = segments[segIdx];
     const transcriptText = serializeBlocksForPrompt(segBlocks);
     const minSec = segBlocks[0].startSec;
@@ -370,23 +430,56 @@ REGLAS ESTRICTAS PARA EVITAR FALSOS POSITIVOS:
 TRANSCRIPCIÓN:
 ${transcriptText}`;
 
-    const modelsToTry: string[] = workingModel ? [workingModel] : candidateModels;
+    // Build ordered retry list: try the currently working model first (if any), followed by all other candidate models in priority order
+    const modelsToTry: string[] = [];
+    if (workingModel && !permanentlyFailedModels.has(workingModel)) {
+      modelsToTry.push(workingModel);
+    }
+    for (const candidate of AD_DETECTOR_CANDIDATE_MODELS) {
+      if (!modelsToTry.includes(candidate) && !permanentlyFailedModels.has(candidate)) {
+        modelsToTry.push(candidate);
+      }
+    }
+    // If every candidate was marked failed earlier, still try the full list as a last resort
+    if (modelsToTry.length === 0) {
+      modelsToTry.push(...AD_DETECTOR_CANDIDATE_MODELS);
+    }
+
     let segSuccess = false;
 
     for (const model of modelsToTry) {
+      if (signal?.aborted) {
+        throw new Error('ANALYSIS_ABORTED');
+      }
       try {
-        const resp = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema,
-            temperature: 0.1,
-          },
-        });
+        const isGemini4 = model.startsWith('gemini-4-');
+        const resp = await raceWithAbort(
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: isGemini4
+              ? {
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                }
+              : {
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                  temperature: 0.1,
+                },
+          }),
+          signal
+        );
+
+        if (signal?.aborted) {
+          throw new Error('ANALYSIS_ABORTED');
+        }
 
         const rawText = resp?.text || '';
-        if (!rawText) continue;
+        if (!rawText) {
+          console.warn(`[adDetector] ${model} returned empty text on seg ${segIdx}, trying next model...`);
+          continue;
+        }
 
         const parsed = JSON.parse(rawText);
         const list: any[] = Array.isArray(parsed?.ads) ? parsed.ads : [];
@@ -416,10 +509,26 @@ ${transcriptText}`;
         }
         break;
       } catch (err: any) {
+        if (signal?.aborted || err?.message === 'ANALYSIS_ABORTED') {
+          throw new Error('ANALYSIS_ABORTED');
+        }
         const msg = String(err?.message || '');
         const isQuota = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+        const isNotFoundOrUnsupported =
+          msg.includes('404') ||
+          msg.includes('NOT_FOUND') ||
+          msg.includes('403') ||
+          msg.includes('PERMISSION_DENIED') ||
+          msg.toLowerCase().includes('not supported') ||
+          msg.toLowerCase().includes('not found');
+        if (isNotFoundOrUnsupported) {
+          permanentlyFailedModels.add(model);
+        }
+        if (workingModel === model) {
+          workingModel = null;
+        }
         console.warn(
-          `[adDetector] ${model} failed (${isQuota ? '429 quota' : 'error'}) on seg ${segIdx}:`,
+          `[adDetector] ${model} failed (${isQuota ? '429 quota' : 'error'}) on seg ${segIdx}, switching to next model:`,
           msg.slice(0, 160)
         );
       }
@@ -447,7 +556,7 @@ ${transcriptText}`;
     }
   }
 
-  return { ads: deduped, model: workingModel || 'gemini-3.1-flash-lite' };
+  return { ads: deduped, model: workingModel || AD_DETECTOR_CANDIDATE_MODELS[0] };
 }
 
 function finalizeResult(
@@ -836,14 +945,29 @@ export async function detectVideoAds(options: {
   const existing = inFlightAnalyses.get(dedupeKey);
   if (existing) return existing;
 
+  const controller = new AbortController();
+  const signal = controller.signal;
+  inFlightControllers.set(dedupeKey, controller);
+
   const promise = (async (): Promise<VideoAdsAnalysisResult> => {
+    if (signal.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
+
     // 2. Fetch the video's native YouTube captions (reuses public.video_captions_cache instantly!)
-    const captionData = await getVideoCaptions({
-      video_id,
-      start_date,
-      end_date,
-      download_all: true,
-    });
+    const captionData = await raceWithAbort(
+      getVideoCaptions({
+        video_id,
+        start_date,
+        end_date,
+        download_all: true,
+      }),
+      signal
+    );
+
+    if (signal.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
 
     if (!captionData.cues || captionData.cues.length === 0) {
       throw new Error(
@@ -855,8 +979,12 @@ export async function detectVideoAds(options: {
 
     const blocks = buildCompactTranscriptBlocks(captionData.cues);
 
-    // 3. Analyze with ONE Gemini text call over the compact timestamped captions
-    const geminiResult = await detectAdsWithGemini(blocks, video_title);
+    // 3. Analyze with Gemini over the compact timestamped captions (tries best available model first, switches on error)
+    const geminiResult = await detectAdsWithGemini(blocks, video_title, signal);
+
+    if (signal.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
 
     let result: VideoAdsAnalysisResult;
     if (geminiResult) {
@@ -869,24 +997,26 @@ export async function detectVideoAds(options: {
         effectiveOffset
       );
       // Persist Gemini results + clock_offset_sec permanently in PostgreSQL
-      try {
-        await executeQuery(
-          `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
-           VALUES ($1, $2, 'gemini', $3, $4, NOW())
-           ON CONFLICT (video_id)
-           DO UPDATE SET
-             result_json = EXCLUDED.result_json,
-             engine = EXCLUDED.engine,
-             version = EXCLUDED.version,
-             clock_offset_sec = EXCLUDED.clock_offset_sec,
-             updated_at = NOW()`,
-          [video_id, JSON.stringify(result), CACHE_VERSION, effectiveOffset]
-        );
-      } catch {
-        // ignore cache write error
+      if (!signal.aborted) {
+        try {
+          await executeQuery(
+            `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
+             VALUES ($1, $2, 'gemini', $3, $4, NOW())
+             ON CONFLICT (video_id)
+             DO UPDATE SET
+               result_json = EXCLUDED.result_json,
+               engine = EXCLUDED.engine,
+               version = EXCLUDED.version,
+               clock_offset_sec = EXCLUDED.clock_offset_sec,
+               updated_at = NOW()`,
+            [video_id, JSON.stringify(result), CACHE_VERSION, effectiveOffset]
+          );
+        } catch {
+          // ignore cache write error
+        }
       }
     } else {
-      // Graceful fallback if Gemini hits daily quota
+      // Graceful fallback if all Gemini models fail
       const heuristicAds = detectAdsHeuristically(blocks);
       result = finalizeResult(
         video_id,
@@ -906,5 +1036,8 @@ export async function detectVideoAds(options: {
     return await promise;
   } finally {
     inFlightAnalyses.delete(dedupeKey);
+    if (inFlightControllers.get(dedupeKey) === controller) {
+      inFlightControllers.delete(dedupeKey);
+    }
   }
 }

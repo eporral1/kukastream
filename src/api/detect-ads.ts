@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool } from '../utils/serverDb.ts';
 import {
   detectVideoAds,
+  cancelVideoAdsAnalysis,
   getCachedVideoAds,
   updateVideoAdsClockOffset,
   updateSingleAd,
@@ -35,6 +36,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({
       success: false,
       error: 'video_id is required.',
+    });
+  }
+
+  if (
+    sourceParams.action === 'cancel' ||
+    sourceParams.cancel === '1' ||
+    sourceParams.cancel === 'true' ||
+    sourceParams.cancel === true
+  ) {
+    const cancelled = cancelVideoAdsAnalysis(videoId);
+    return res.status(200).json({
+      success: true,
+      cancelled,
+      video_id: videoId,
     });
   }
 
@@ -185,6 +200,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ...result,
     });
   } catch (err: any) {
+    if (err?.message === 'ANALYSIS_ABORTED') {
+      return res.status(200).json({
+        success: false,
+        cancelled: true,
+        error: 'Análisis detenido.',
+      });
+    }
     console.error('[api/detect-ads] Error:', err);
     return res.status(500).json({
       success: false,

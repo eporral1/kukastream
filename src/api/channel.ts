@@ -459,12 +459,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const cleanParam = channelParam.startsWith('@') ? channelParam.substring(1) : channelParam;
   const withAtParam = channelParam.startsWith('@') ? channelParam : `@${channelParam}`;
   const hasAdminToken = String(req.query.token || '').trim() === '31415927';
-  const eternalFinishedLimit = hasAdminToken ? 20 : 10;
-  const eternalTitleGroupSqlLimit = hasAdminToken ? 60 : 25;
-  const standardFinishedLimit = hasAdminToken ? 20 : 5;
-  const standardSqlLimit = hasAdminToken ? 60 : 15;
+  const eternalFinishedLimit = hasAdminToken ? null : 10;
+  const eternalTitleGroupSqlLimit = hasAdminToken ? null : 25;
+  const standardFinishedLimit = hasAdminToken ? null : 5;
+  const standardSqlLimit = hasAdminToken ? null : 15;
 
-  const cacheKey = `api:channel:v6:${cleanParam.toLowerCase()}:${hasAdminToken ? 'admin20' : 'default'}`;
+  const cacheKey = `api:channel:v7:${cleanParam.toLowerCase()}:${hasAdminToken ? 'admin_all' : 'default'}`;
   const cached = getCachedResponse(cacheKey);
   if (cached) {
     res.setHeader(
@@ -556,8 +556,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
              AND video_title IS NOT NULL AND video_title <> ''
            GROUP BY video_title, video_id
            ORDER BY MAX(scrape_date) DESC
-           LIMIT $2`,
-          [channelId, eternalTitleGroupSqlLimit]
+           ${eternalTitleGroupSqlLimit !== null ? `LIMIT ${eternalTitleGroupSqlLimit}` : ''}`,
+          [channelId]
         );
 
         titleGroups = titleGroupsRes.rows.map((row: any) => {
@@ -676,7 +676,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const eternalVideoFirstMeasurementMap: Record<string, string> = {};
       try {
         const eternalVidIds = Array.from(
-          new Set(titleGroups.slice(0, eternalFinishedLimit + 2).map((g: any) => g.video_id).filter(Boolean))
+          new Set(
+            (eternalFinishedLimit !== null
+              ? titleGroups.slice(0, eternalFinishedLimit + 2)
+              : titleGroups
+            )
+              .map((g: any) => g.video_id)
+              .filter(Boolean)
+          )
         );
         if (eternalVidIds.length > 0) {
           const firstMeasRes = await executeQuery(
@@ -703,7 +710,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (isChannelLive && titleGroups.length > 0) {
         // The most recent group by video_title is the live stream
         const topLiveGroup = titleGroups[0];
-        finishedGroups = titleGroups.slice(1, 1 + eternalFinishedLimit);
+        finishedGroups =
+          eternalFinishedLimit !== null
+            ? titleGroups.slice(1, 1 + eternalFinishedLimit)
+            : titleGroups.slice(1);
 
         // Fetch minute points for live stream
         let liveMinutePoints: any[] = [];
@@ -812,51 +822,108 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           superchats_count: liveScCount,
         };
       } else {
-        finishedGroups = titleGroups.slice(0, eternalFinishedLimit);
+        finishedGroups =
+          eternalFinishedLimit !== null
+            ? titleGroups.slice(0, eternalFinishedLimit)
+            : titleGroups;
       }
 
-      // Populate finished streams
+      // Populate finished streams (batch queries for minute timeline & superchats)
       const finishedStreamsList: any[] = [];
-      for (const group of finishedGroups) {
-        let streamPoints: any[] = [];
+      const finishedVideoIds = Array.from(
+        new Set(finishedGroups.map((g: any) => g.video_id).filter(Boolean))
+      );
+      const eternalMinuteByTitle = new Map<string, any[]>();
+      const eternalSuperchatsByVid = new Map<string, any[]>();
+
+      if (finishedVideoIds.length > 0) {
         try {
-          const ptsRes = await executeQuery(
-            `SELECT to_char(scrape_date, 'HH24:MI') AS scrape_date,
+          const ptsBatchRes = await executeQuery(
+            `SELECT video_id,
+                    video_title,
+                    to_char(scrape_date, 'HH24:MI') AS scrape_date,
                     scrape_date AS raw_date,
                     concurrent_viewers,
                     likes,
                     comments_count
              FROM public.minute
-             WHERE channel_id = $1 
-               AND video_title = ANY($2)
-               AND scrape_date >= $3
-               AND scrape_date <= $4
-             ORDER BY scrape_date ASC
-             LIMIT 500`,
-            [channelId, group.titles || [group.video_title], group.start_time, group.end_time]
+             WHERE channel_id = $1
+               AND video_id = ANY($2)
+               AND scrape_date >= '${OCT_2026_CUTOFF}'
+             ORDER BY scrape_date ASC`,
+            [channelId, finishedVideoIds]
           );
+          for (const row of ptsBatchRes.rows || []) {
+            const key = String(row.video_title || '');
+            if (!eternalMinuteByTitle.has(key)) eternalMinuteByTitle.set(key, []);
+            eternalMinuteByTitle.get(key)!.push(row);
+          }
+        } catch (e) {
+          console.warn('Error batch fetching eternal finished stream points:', e);
+        }
+
+        try {
+          const scBatchRes = await executeQuery(
+            `SELECT video_id, currency, amount, created_at
+             FROM public.superchats
+             WHERE video_id = ANY($1)
+               AND created_at >= '${OCT_2026_CUTOFF}'`,
+            [finishedVideoIds]
+          );
+          for (const row of scBatchRes.rows || []) {
+            const vid = String(row.video_id || '');
+            if (!eternalSuperchatsByVid.has(vid)) eternalSuperchatsByVid.set(vid, []);
+            eternalSuperchatsByVid.get(vid)!.push(row);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      for (const group of finishedGroups) {
+        const tStartMs = new Date(group.start_time).getTime() - 1;
+        const tEndMs = new Date(group.end_time).getTime() + 1;
+        const groupTitles: string[] = group.titles || [group.video_title];
+        const matchingRows: any[] = [];
+        for (const t of groupTitles) {
+          const rows = eternalMinuteByTitle.get(t);
+          if (!rows) continue;
+          for (const r of rows) {
+            const rawMs = new Date(r.raw_date).getTime();
+            if (rawMs >= tStartMs && rawMs <= tEndMs) {
+              matchingRows.push(r);
+            }
+          }
+        }
+        if (groupTitles.length > 1 && matchingRows.length > 1) {
+          matchingRows.sort(
+            (a, b) => new Date(a.raw_date).getTime() - new Date(b.raw_date).getTime()
+          );
+        }
+        const cappedRows = matchingRows.slice(0, 500);
+
+        let streamPoints: any[] = [];
+        if (cappedRows.length > 0) {
           const rawLikesSeries = processEternalCumulativeSeries(
-            ptsRes.rows,
+            cappedRows,
             'likes',
             group.baseline_likes,
             group.likes_delta
           );
           const rawCommentsSeries = processEternalCumulativeSeries(
-            ptsRes.rows,
+            cappedRows,
             'comments_count',
             group.baseline_comments,
             group.comm_delta
           );
 
-          streamPoints = ptsRes.rows.map((pt: any, idx: number) => ({
+          streamPoints = cappedRows.map((pt: any, idx: number) => ({
             scrape_date: pt.scrape_date,
             raw_date: pt.raw_date,
             concurrent_viewers: Number(pt.concurrent_viewers || 0),
             likes: rawLikesSeries[idx],
             comments_count: rawCommentsSeries[idx] || 0,
           }));
-        } catch {
-          streamPoints = [];
         }
 
         if (streamPoints.length < 2) {
@@ -877,25 +944,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         group.comm_delta = finalStreamComments;
 
         // Superchats during that show
-        let showSuperchats: any[] = [];
-        let showScTotal = 0;
-        let showScCount = 0;
-        try {
-          const scRes = await executeQuery(
-            `SELECT currency, sum(amount) AS total_amount, count(id)::int as sc_count 
-             FROM public.superchats 
-             WHERE video_id = $1 
-               AND created_at >= $2 AND created_at <= $3
-             GROUP BY currency`,
-            [group.video_id, group.start_time, group.end_time]
-          );
-          showSuperchats = scRes.rows || [];
-          const arsSc = showSuperchats.find((item: any) => item.currency === 'ARS' || String(item.currency).toUpperCase().includes('ARS'));
-          showScTotal = arsSc ? Number(arsSc.total_amount || 0) : 0;
-          showScCount = arsSc ? Number(arsSc.sc_count || 0) : 0;
-        } catch {
-          // ignore
+        const vidScRows = eternalSuperchatsByVid.get(String(group.video_id || '')) || [];
+        const scByCurrency = new Map<string, { total_amount: number; sc_count: number }>();
+        for (const sc of vidScRows) {
+          const scMs = new Date(sc.created_at).getTime();
+          if (scMs >= tStartMs && scMs <= tEndMs) {
+            const cur = String(sc.currency || '');
+            const prev = scByCurrency.get(cur) || { total_amount: 0, sc_count: 0 };
+            prev.total_amount += Number(sc.amount || 0);
+            prev.sc_count += 1;
+            scByCurrency.set(cur, prev);
+          }
         }
+        const showSuperchats: any[] = Array.from(scByCurrency.entries()).map(([currency, agg]) => ({
+          currency,
+          total_amount: agg.total_amount,
+          sc_count: agg.sc_count,
+        }));
+        const arsSc = showSuperchats.find((item: any) => item.currency === 'ARS' || String(item.currency).toUpperCase().includes('ARS'));
+        const showScTotal = arsSc ? Number(arsSc.total_amount || 0) : 0;
+        const showScCount = arsSc ? Number(arsSc.sc_count || 0) : 0;
 
         finishedStreamsList.push({
           video_id: group.video_id,
@@ -1278,8 +1346,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
          WHERE l.live <> 'live' AND c.channel_id = $1 
            AND (l.scrape_date >= '${OCT_2026_CUTOFF}' OR l.start_date >= '${OCT_2026_CUTOFF}')
            ${getBlockedTitleSqlClause('l.video_title')}
-         ORDER BY l.scrape_date DESC, l.video_id LIMIT $2`,
-        [channelId, standardSqlLimit]
+         ORDER BY l.scrape_date DESC, l.video_id
+         ${standardSqlLimit !== null ? `LIMIT ${standardSqlLimit}` : ''}`,
+        [channelId]
       );
 
       const seenVideoIds = new Set<string>();
@@ -1294,7 +1363,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           uniqueStreams.push(stream);
         }
       }
-      finishedStreams = uniqueStreams.slice(0, standardFinishedLimit);
+      finishedStreams =
+        standardFinishedLimit !== null
+          ? uniqueStreams.slice(0, standardFinishedLimit)
+          : uniqueStreams;
 
       // Batch load minute timeline and superchats in 2 single queries instead of serial N+1 loop
       const videoIds = [...new Set(finishedStreams.map((s) => s.video_id).filter(Boolean))];

@@ -14,6 +14,7 @@ import {
   Check,
   X,
   Trash2,
+  Square,
 } from 'lucide-react';
 import { formatNumber } from '../data/mockData';
 
@@ -61,6 +62,7 @@ interface VideoAdsPanelProps {
   error: string | null;
   activeTimeSec?: number;
   onAnalyze: (force?: boolean) => void;
+  onStopAnalyze?: () => void;
   onSeekToSecond?: (sec: number) => void;
   getAudienceAtSecond?: (sec: number, extraClockOffsetSec?: number) => AdAudienceSnapshot | null;
   variant?: 'dark' | 'light';
@@ -120,6 +122,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   error,
   activeTimeSec,
   onAnalyze,
+  onStopAnalyze,
   onSeekToSecond,
   getAudienceAtSecond,
   variant = 'light',
@@ -225,6 +228,21 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
             Escaneando menciones comerciales, auspicios, tandas y códigos promocionales en el transcript de YouTube.
           </p>
         </div>
+        {onStopAnalyze && (
+          <button
+            type="button"
+            onClick={onStopAnalyze}
+            className={`mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              isDark
+                ? 'bg-rose-950/70 hover:bg-rose-900 text-rose-200 border-rose-500/40'
+                : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
+            }`}
+            title="Detener el análisis de anuncios en curso"
+          >
+            <Square className="w-3 h-3 fill-current" />
+            <span>Detener análisis</span>
+          </button>
+        )}
       </div>
     );
   }

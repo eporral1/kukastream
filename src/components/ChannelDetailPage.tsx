@@ -9,7 +9,7 @@ import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { isOctober2026OrLater, formatArgentinaDateTime } from '../utils/dateFilter';
-import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
@@ -86,6 +86,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
     Record<string, { status: string; count: number; progress: number; transcriptOpen: boolean }>
   >({});
   const [transcribeSeqMap, setTranscribeSeqMap] = useState<Record<string, number>>({});
+  const [stopAdsSeqMap, setStopAdsSeqMap] = useState<Record<string, number>>({});
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
   const [isLoadingChannel, setIsLoadingChannel] = useState<boolean>(true);
   const [channelError, setChannelError] = useState<string | null>(null);
@@ -116,6 +117,10 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
 
   const triggerStreamTranscribe = React.useCallback((key: string) => {
     setTranscribeSeqMap((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+  }, []);
+
+  const triggerStopStreamAds = React.useCallback((key: string) => {
+    setStopAdsSeqMap((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
   }, []);
 
   const updateStreamAdsState = React.useCallback(
@@ -558,6 +563,18 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                             </button>
                           )}
 
+                          {isAdminMode && adsMeta?.loading && (
+                            <button
+                              type="button"
+                              onClick={() => triggerStopStreamAds(liveKey)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-red-50 hover:bg-red-100 text-red-700 border-red-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                              title="Detener análisis de anuncios en curso"
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>Detener análisis</span>
+                            </button>
+                          )}
+
                           {isAdminMode && (
                             <button
                               type="button"
@@ -666,6 +683,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                   allowCaptionDownload={isAdminMode}
                   hideTranscriptButton={!isAdminMode}
                   transcribeTriggerSeq={transcribeSeqMap[liveKey] || 0}
+                  stopAdsTriggerSeq={stopAdsSeqMap[liveKey] || 0}
                   onAdsStateChange={(info) => updateStreamAdsState(liveKey, info)}
                   onCaptionsStateChange={(info) => updateStreamCaptionsState(liveKey, info)}
                 />
@@ -882,6 +900,18 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                               </button>
                             )}
 
+                            {isAdminMode && pastAdsMeta?.loading && (
+                              <button
+                                type="button"
+                                onClick={() => triggerStopStreamAds(pastKey)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-red-50 hover:bg-red-100 text-red-700 border-red-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                                title="Detener análisis de anuncios en curso"
+                              >
+                                <Square className="w-3 h-3 fill-current" />
+                                <span>Detener análisis</span>
+                              </button>
+                            )}
+
                             {isAdminMode && (
                               <button
                                 type="button"
@@ -1001,6 +1031,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     allowCaptionDownload={isAdminMode}
                     hideTranscriptButton={!isAdminMode}
                     transcribeTriggerSeq={transcribeSeqMap[pastKey] || 0}
+                    stopAdsTriggerSeq={stopAdsSeqMap[pastKey] || 0}
                     onAdsStateChange={(info) => updateStreamAdsState(pastKey, info)}
                     onCaptionsStateChange={(info) => updateStreamCaptionsState(pastKey, info)}
                   />

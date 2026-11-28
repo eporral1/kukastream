@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { Subtitles, Play, RefreshCw, Clock, Users, List, Megaphone } from 'lucide-react';
+import { Subtitles, Play, RefreshCw, Clock, Users, List, Megaphone, Square } from 'lucide-react';
 import { MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
 import { VideoAdsPanel, VideoAdsAnalysis } from './VideoAdsPanel';
@@ -56,6 +56,7 @@ interface StreamVideoWithCaptionsProps {
   hideTranscriptButton?: boolean;
   hideSubtitles?: boolean;
   transcribeTriggerSeq?: number;
+  stopAdsTriggerSeq?: number;
   onAdsStateChange?: (state: { count: number | null; loading: boolean }) => void;
   onCaptionsStateChange?: (state: {
     status: CaptionDownloadStatus;
@@ -295,6 +296,39 @@ interface SyncedAudienceState {
   nextViewers?: number;
 }
 
+const MAX_MOUNT_PROBES = 4;
+let activeMountProbes = 0;
+const pendingMountProbes: Array<() => void> = [];
+
+function scheduleMountProbe(task: () => Promise<void>, isCancelled: () => boolean): void {
+  const startNext = () => {
+    while (activeMountProbes < MAX_MOUNT_PROBES && pendingMountProbes.length > 0) {
+      const next = pendingMountProbes.shift();
+      if (next) next();
+    }
+  };
+
+  const run = () => {
+    if (isCancelled()) {
+      startNext();
+      return;
+    }
+    activeMountProbes += 1;
+    task()
+      .catch(() => {})
+      .finally(() => {
+        activeMountProbes = Math.max(0, activeMountProbes - 1);
+        startNext();
+      });
+  };
+
+  if (activeMountProbes < MAX_MOUNT_PROBES) {
+    run();
+  } else {
+    pendingMountProbes.push(run);
+  }
+}
+
 export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = ({
   videoId,
   videoTitle,
@@ -323,6 +357,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   hideTranscriptButton = false,
   hideSubtitles = false,
   transcribeTriggerSeq = 0,
+  stopAdsTriggerSeq = 0,
   onAdsStateChange,
   onCaptionsStateChange,
 }) => {
@@ -334,6 +369,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const downloadTriggeredRef = useRef<boolean>(false);
   const latestCurrentTimeRef = useRef<number>(0);
   const pendingSeekSecRef = useRef<number | null>(null);
+  const adsAbortControllerRef = useRef<AbortController | null>(null);
   const onAdsStateChangeRef = useRef(onAdsStateChange);
   onAdsStateChangeRef.current = onAdsStateChange;
   const onCaptionsStateChangeRef = useRef(onCaptionsStateChange);
@@ -744,9 +780,42 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     }
   }, [videoId, allowCaptionDownload, startDate, endDate, videoDuration, isLive, applyServerCaptionResponse]);
 
+  const handleStopAnalyzeAds = useCallback(() => {
+    if (adsAbortControllerRef.current) {
+      adsAbortControllerRef.current.abort();
+      adsAbortControllerRef.current = null;
+    }
+    setAdsLoading(false);
+    setAdsError(null);
+    if (!adsAnalysisRef.current) {
+      setShowAdsPanel(false);
+      onCloseAds?.();
+    }
+    if (videoId) {
+      fetch('/api/detect-ads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-App-Client': 'kukastream-web',
+        },
+        body: JSON.stringify({
+          video_id: videoId,
+          action: 'cancel',
+        }),
+      }).catch(() => {
+        // ignore cancel error
+      });
+    }
+  }, [videoId, onCloseAds]);
+
   const handleAnalyzeAds = useCallback(
     async (force = false) => {
       if (!videoId || adsLoading || !allowAnalyzeAds) return;
+      if (adsAbortControllerRef.current) {
+        adsAbortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      adsAbortControllerRef.current = controller;
       setAdsLoading(true);
       setAdsError(null);
       try {
@@ -756,6 +825,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             'Content-Type': 'application/json',
             'X-App-Client': 'kukastream-web',
           },
+          signal: controller.signal,
           body: JSON.stringify({
             video_id: videoId,
             force,
@@ -766,7 +836,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             save_offset: hasManualOffsetRef.current || force,
           }),
         });
+        if (controller.signal.aborted) return;
         const data = await res.json().catch(() => null);
+        if (controller.signal.aborted || data?.cancelled) return;
         if (res.ok && data?.success) {
           setAdsAnalysis(data as VideoAdsAnalysis);
           if (typeof data.clock_offset_sec === 'number' && !hasManualOffsetRef.current) {
@@ -792,9 +864,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           setAdsError(data?.error || 'No se pudieron detectar anuncios en este video.');
         }
       } catch (err: any) {
+        if (controller.signal.aborted || err?.name === 'AbortError') {
+          return;
+        }
         setAdsError(err?.message || 'Error de conexión al analizar anuncios.');
       } finally {
-        setAdsLoading(false);
+        if (adsAbortControllerRef.current === controller) {
+          adsAbortControllerRef.current = null;
+          setAdsLoading(false);
+        }
       }
     },
     [
@@ -894,6 +972,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     triggerFullCaptionDownloadOnce,
   ]);
 
+  // Handle explicit stop ad analysis trigger from parent admin toolbar button
+  const lastStopAdsSeqRef = useRef<number>(stopAdsTriggerSeq);
+  useEffect(() => {
+    if (stopAdsTriggerSeq === lastStopAdsSeqRef.current) return;
+    lastStopAdsSeqRef.current = stopAdsTriggerSeq;
+    if (stopAdsTriggerSeq <= 0 || !allowAnalyzeAds) return;
+    handleStopAnalyzeAds();
+  }, [stopAdsTriggerSeq, allowAnalyzeAds, handleStopAnalyzeAds]);
+
   // 1. On mount / videoId change: load any already-cached full subtitle track AND cached PNT analysis + saved clock_offset_sec
   useEffect(() => {
     let cancelled = false;
@@ -921,37 +1008,41 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       }
     }
     if (!hideSubtitles) {
-      fetchCachedCaptions(false);
+      scheduleMountProbe(() => fetchCachedCaptions(false), () => cancelled);
     }
 
     // Hydrate cached PNT analysis + DB-persisted clock_offset_sec if already analyzed (skip if parent already hydrated it)
     if (videoId && !initialAdsAnalysis) {
-      fetch(`/api/detect-ads?video_id=${encodeURIComponent(videoId)}&cache_only=1`, {
-        headers: { 'X-App-Client': 'kukastream-web' },
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (cancelled || !data?.success || !data?.found) return;
-          setAdsAnalysis(data as VideoAdsAnalysis);
-          if (typeof data.clock_offset_sec === 'number' && !hasManualOffsetRef.current) {
-            setClockOffsetSec(data.clock_offset_sec);
-            try {
-              if (data.clock_offset_sec === 0) {
-                window.localStorage.removeItem(`stream_clock_offset_${videoId}`);
-              } else {
-                window.localStorage.setItem(
-                  `stream_clock_offset_${videoId}`,
-                  String(data.clock_offset_sec)
-                );
+      scheduleMountProbe(
+        () =>
+          fetch(`/api/detect-ads?video_id=${encodeURIComponent(videoId)}&cache_only=1`, {
+            headers: { 'X-App-Client': 'kukastream-web' },
+          })
+            .then((r) => r.json())
+            .then((data) => {
+              if (cancelled || !data?.success || !data?.found) return;
+              setAdsAnalysis(data as VideoAdsAnalysis);
+              if (typeof data.clock_offset_sec === 'number' && !hasManualOffsetRef.current) {
+                setClockOffsetSec(data.clock_offset_sec);
+                try {
+                  if (data.clock_offset_sec === 0) {
+                    window.localStorage.removeItem(`stream_clock_offset_${videoId}`);
+                  } else {
+                    window.localStorage.setItem(
+                      `stream_clock_offset_${videoId}`,
+                      String(data.clock_offset_sec)
+                    );
+                  }
+                } catch {
+                  // ignore
+                }
               }
-            } catch {
-              // ignore
-            }
-          }
-        })
-        .catch(() => {
-          // ignore cache probe error
-        });
+            })
+            .catch(() => {
+              // ignore cache probe error
+            }),
+        () => cancelled
+      );
     }
 
     return () => {
@@ -1571,24 +1662,37 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               {!alwaysShowAdsPanel &&
                 !hideInternalAdsButton &&
                 (allowAnalyzeAds || (adsAnalysis && adsAnalysis.total_ads > 0)) && (
-                  <button
-                    type="button"
-                    onClick={handleToggleAdsPanel}
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded border transition-colors cursor-pointer ${
-                      isAdsVisible
-                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
-                        : 'bg-gray-800 text-amber-300 border-amber-500/30 hover:bg-amber-500/15 hover:text-amber-200'
-                    }`}
-                  >
-                    <Megaphone className="w-3 h-3" />
-                    <span>
-                      {adsLoading
-                        ? 'Analizando anuncios...'
-                        : adsAnalysis
-                        ? `Anuncios (${adsAnalysis.total_ads})`
-                        : 'Analizar ads'}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleToggleAdsPanel}
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                        isAdsVisible
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                          : 'bg-gray-800 text-amber-300 border-amber-500/30 hover:bg-amber-500/15 hover:text-amber-200'
+                      }`}
+                    >
+                      <Megaphone className="w-3 h-3" />
+                      <span>
+                        {adsLoading
+                          ? 'Analizando anuncios...'
+                          : adsAnalysis
+                          ? `Anuncios (${adsAnalysis.total_ads})`
+                          : 'Analizar ads'}
+                      </span>
+                    </button>
+                    {adsLoading && allowAnalyzeAds && (
+                      <button
+                        type="button"
+                        onClick={handleStopAnalyzeAds}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded border bg-rose-950/70 hover:bg-rose-900 text-rose-200 border-rose-500/40 transition-colors cursor-pointer"
+                        title="Detener análisis de anuncios"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>Detener análisis</span>
+                      </button>
+                    )}
+                  </>
                 )}
 
               {!hideSubtitles &&
@@ -1632,6 +1736,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               error={adsError}
               activeTimeSec={currentTime}
               onAnalyze={(force) => handleAnalyzeAds(Boolean(force))}
+              onStopAnalyze={allowAnalyzeAds ? handleStopAnalyzeAds : undefined}
               onSeekToSecond={handleSeekToSecond}
               getAudienceAtSecond={computeSyncedAudienceAtTime}
               variant="dark"
@@ -1698,6 +1803,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               error={adsError}
               activeTimeSec={currentTime}
               onAnalyze={(force) => handleAnalyzeAds(Boolean(force))}
+              onStopAnalyze={allowAnalyzeAds ? handleStopAnalyzeAds : undefined}
               onSeekToSecond={(sec) => {
                 handleSeekToSecond(sec);
                 if (isVideoVisible && !isSideBySideActive) {

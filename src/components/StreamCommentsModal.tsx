@@ -82,6 +82,31 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
   const [adsAnalysis, setAdsAnalysis] = useState<VideoAdsAnalysis | null>(null);
   const [adsLoading, setAdsLoading] = useState(false);
   const [adsError, setAdsError] = useState<string | null>(null);
+  const adsAbortControllerRef = useRef<AbortController | null>(null);
+
+  const handleStopDetectAds = useCallback(() => {
+    if (adsAbortControllerRef.current) {
+      adsAbortControllerRef.current.abort();
+      adsAbortControllerRef.current = null;
+    }
+    setAdsLoading(false);
+    setAdsError(null);
+    if (stream.video_id) {
+      fetch('/api/detect-ads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-App-Client': 'kukastream-web',
+        },
+        body: JSON.stringify({
+          video_id: stream.video_id,
+          action: 'cancel',
+        }),
+      }).catch(() => {
+        // ignore cancel error
+      });
+    }
+  }, [stream.video_id]);
 
   useEffect(() => {
     setAdsAnalysis(null);
@@ -108,6 +133,11 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
   const handleDetectAds = useCallback(
     async (force = false) => {
       if (!stream.video_id || adsLoading || !effectiveAllowAnalyzeAds) return;
+      if (adsAbortControllerRef.current) {
+        adsAbortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      adsAbortControllerRef.current = controller;
       trackEvent('detect_video_ads', {
         video_id: stream.video_id,
         channel: stream.channel,
@@ -122,6 +152,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
             'Content-Type': 'application/json',
             'X-App-Client': 'kukastream-web',
           },
+          signal: controller.signal,
           body: JSON.stringify({
             video_id: stream.video_id,
             force,
@@ -130,16 +161,24 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
             video_title: stream.video_title,
           }),
         });
+        if (controller.signal.aborted) return;
         const data = await res.json().catch(() => null);
+        if (controller.signal.aborted || data?.cancelled) return;
         if (res.ok && data?.success) {
           setAdsAnalysis(data as VideoAdsAnalysis);
         } else {
           setAdsError(data?.error || 'No se pudieron detectar anuncios en este video.');
         }
       } catch (err: any) {
+        if (controller.signal.aborted || err?.name === 'AbortError') {
+          return;
+        }
         setAdsError(err?.message || 'Error de conexión al analizar anuncios.');
       } finally {
-        setAdsLoading(false);
+        if (adsAbortControllerRef.current === controller) {
+          adsAbortControllerRef.current = null;
+          setAdsLoading(false);
+        }
       }
     },
     [
@@ -1029,6 +1068,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
             loading={adsLoading}
             error={adsError}
             onAnalyze={(force) => handleDetectAds(Boolean(force))}
+            onStopAnalyze={effectiveAllowAnalyzeAds ? handleStopDetectAds : undefined}
             variant="light"
             hideReanalyze={!effectiveAllowAnalyzeAds}
           />
