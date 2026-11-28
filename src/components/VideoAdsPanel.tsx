@@ -66,6 +66,8 @@ interface VideoAdsPanelProps {
   variant?: 'dark' | 'light';
   hideReanalyze?: boolean;
   standalone?: boolean;
+  scrollableSidePanel?: boolean;
+  scrollableStandalone?: boolean;
   onAdjustAdTimestamp?: (adId: string, deltaSec: number) => void;
   onAdjustAdClockOffset?: (adId: string, deltaSec: number | null) => void;
   onRenameAdBrand?: (adId: string, newBrand: string) => void;
@@ -123,6 +125,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   variant = 'light',
   hideReanalyze = false,
   standalone = false,
+  scrollableSidePanel = false,
+  scrollableStandalone = false,
   onAdjustAdTimestamp,
   onAdjustAdClockOffset,
   onRenameAdBrand,
@@ -136,6 +140,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
   const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
   const isDark = variant === 'dark';
+  const isScrollableLight = !isDark && (scrollableSidePanel || scrollableStandalone);
 
   const brandCounts = useMemo(() => {
     if (!analysis?.ads) return [];
@@ -300,6 +305,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
       className={
         isDark
           ? 'bg-gray-950 border-t border-white/10 text-gray-200'
+          : scrollableSidePanel
+          ? 'bg-white text-black p-4 sm:p-5 flex flex-col max-h-[560px] lg:max-h-[calc(100vh-140px)]'
+          : scrollableStandalone
+          ? 'bg-white text-black p-5 sm:p-6 flex flex-col max-h-[640px] lg:max-h-[min(740px,75vh)]'
           : standalone
           ? 'bg-white text-black p-5 sm:p-6 space-y-4'
           : 'flex-1 overflow-y-auto bg-white text-black p-4 sm:p-5 space-y-4'
@@ -310,6 +319,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
         className={
           isDark
             ? 'px-3.5 py-2.5 bg-gray-900/70 border-b border-white/10 flex flex-wrap items-center justify-between gap-2'
+            : scrollableSidePanel
+            ? 'pb-3 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0'
+            : scrollableStandalone
+            ? 'pb-3.5 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0'
             : 'pb-3.5 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 bg-white'
         }
       >
@@ -441,6 +454,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           className={
             isDark
               ? 'px-3.5 py-2 border-b border-white/10 flex items-center gap-1.5 flex-wrap bg-gray-950'
+              : isScrollableLight
+              ? 'pt-3 pb-1 flex items-center gap-1.5 flex-wrap shrink-0'
               : 'flex items-center gap-1.5 flex-wrap'
           }
         >
@@ -484,7 +499,9 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
       {filteredAds.length === 0 ? (
         <div
           className={`px-4 py-6 text-center text-xs flex flex-col items-center gap-2 ${
-            isDark ? 'text-gray-400' : 'text-gray-500 bg-gray-50 rounded-xl border border-gray-200'
+            isDark
+              ? 'text-gray-400'
+              : `${isScrollableLight ? 'mt-3 ' : ''}text-gray-500 bg-gray-50 rounded-xl border border-gray-200`
           }`}
         >
           <CheckCircle2 className="w-5 h-5 text-emerald-500" />
@@ -498,6 +515,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           className={
             isDark
               ? 'max-h-72 overflow-y-auto divide-y divide-gray-800/80'
+              : isScrollableLight
+              ? 'mt-3 flex-1 min-h-0 overflow-y-auto pr-1.5 space-y-2.5'
               : 'space-y-2.5'
           }
         >

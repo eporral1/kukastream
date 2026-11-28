@@ -40,6 +40,8 @@ interface StreamVideoWithCaptionsProps {
   initialAdsAnalysis?: VideoAdsAnalysis | null;
   hideClockAdjustment?: boolean;
   separateLightAdsPanel?: boolean;
+  sideBySideAdsLayout?: boolean;
+  scrollableStandaloneAds?: boolean;
   alwaysShowAdsPanel?: boolean;
   hideReanalyze?: boolean;
   allowAdTimestampAdjust?: boolean;
@@ -305,6 +307,8 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   initialAdsAnalysis = null,
   hideClockAdjustment = false,
   separateLightAdsPanel = false,
+  sideBySideAdsLayout = false,
+  scrollableStandaloneAds = false,
   alwaysShowAdsPanel = false,
   hideReanalyze = false,
   allowAdTimestampAdjust = false,
@@ -322,6 +326,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   onAdsStateChange,
   onCaptionsStateChange,
 }) => {
+  const playerWrapperRef = useRef<HTMLDivElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const playerInstanceRef = useRef<any>(null);
   const captionsListRef = useRef<HTMLDivElement | null>(null);
@@ -1364,10 +1369,24 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     return null;
   }
 
+  const isSideBySideActive =
+    sideBySideAdsLayout && separateLightAdsPanel && isVideoVisible && isAdsVisible;
+
   return (
-      <div className="space-y-5">
+      <div
+        className={
+          isSideBySideActive
+            ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+            : 'space-y-5'
+        }
+      >
         {isVideoVisible && (
-        <div className="space-y-0 rounded-xl overflow-hidden border border-gray-800 bg-[#0f0f0f] shadow-sm">
+        <div
+          ref={playerWrapperRef}
+          className={`space-y-0 rounded-xl overflow-hidden border border-gray-800 bg-[#0f0f0f] shadow-sm ${
+            isSideBySideActive ? 'lg:col-span-7 lg:sticky lg:top-20' : ''
+          }`}
+        >
           {/* Embedded YouTube Player (above chart) */}
           <div className="relative w-full aspect-video bg-black">
             <div ref={playerContainerRef} className="w-full h-full" />
@@ -1667,7 +1686,11 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
         {/* Separated White-Background / Black-Text Ads List (used on /channel/xxx and /brands/xxx) */}
         {separateLightAdsPanel && isAdsVisible && (
-          <div className="bg-white text-black rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+          <div
+            className={`bg-white text-black rounded-xl border border-gray-200 shadow-xs overflow-hidden ${
+              isSideBySideActive ? 'lg:col-span-5' : ''
+            }`}
+          >
             <VideoAdsPanel
               videoId={videoId}
               analysis={adsAnalysis}
@@ -1677,14 +1700,23 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               onAnalyze={(force) => handleAnalyzeAds(Boolean(force))}
               onSeekToSecond={(sec) => {
                 handleSeekToSecond(sec);
-                if (isVideoVisible) {
-                  playerContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                if (isVideoVisible && !isSideBySideActive) {
+                  const wrapperRect = playerWrapperRef.current?.getBoundingClientRect();
+                  const isCaptionsOrVideoInView =
+                    wrapperRect &&
+                    wrapperRect.bottom > 60 &&
+                    wrapperRect.top < window.innerHeight - 60;
+                  if (!scrollableStandaloneAds || !isCaptionsOrVideoInView) {
+                    playerContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
                 }
               }}
               getAudienceAtSecond={computeSyncedAudienceAtTime}
               variant="light"
               hideReanalyze={hideReanalyze || !allowAnalyzeAds}
               standalone={true}
+              scrollableSidePanel={isSideBySideActive}
+              scrollableStandalone={scrollableStandaloneAds && !isSideBySideActive}
               onAdjustAdTimestamp={allowAdTimestampAdjust ? handleAdjustAdTimestamp : undefined}
               onAdjustAdClockOffset={allowAdTimestampAdjust ? handleAdjustAdClockOffset : undefined}
               onRenameAdBrand={allowAdTimestampAdjust ? handleRenameAdBrand : undefined}

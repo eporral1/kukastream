@@ -366,6 +366,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
           </div>
 
           {/* Video Embed & Separated White/Black Ads List (subtitles hidden on /brands) */}
+          {/* Layout original (ads debajo del video) comentado temporalmente para prueba side-by-side:
           {detail.stream.video_id && (
             <StreamVideoWithCaptions
               videoId={detail.stream.video_id}
@@ -379,6 +380,29 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               initialAdsAnalysis={detail.ads_analysis}
               hideClockAdjustment={true}
               separateLightAdsPanel={true}
+              alwaysShowAdsPanel={true}
+              hideReanalyze={true}
+              hideSubtitles={true}
+              hideTranscriptButton={true}
+            />
+          )}
+          */}
+
+          {/* Prueba temporal: Ads detectados a la derecha del video con scroll independiente */}
+          {detail.stream.video_id && (
+            <StreamVideoWithCaptions
+              videoId={detail.stream.video_id}
+              videoTitle={detail.stream.video_title}
+              startDate={detail.stream.start_date}
+              videoStartDate={detail.stream.video_start_date}
+              endDate={detail.stream.scrape_date}
+              isLive={false}
+              timelinePoints={audienceTimeline}
+              defaultShowAdsPanel={true}
+              initialAdsAnalysis={detail.ads_analysis}
+              hideClockAdjustment={true}
+              separateLightAdsPanel={true}
+              sideBySideAdsLayout={true}
               alwaysShowAdsPanel={true}
               hideReanalyze={true}
               hideSubtitles={true}

@@ -657,6 +657,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                   onCloseAds={() => closeStreamAds(liveKey)}
                   hideInternalAdsButton={true}
                   separateLightAdsPanel={true}
+                  scrollableStandaloneAds={true}
                   hideClockAdjustment={!isAdminMode}
                   hideReanalyze={!isAdminMode}
                   allowAdTimestampAdjust={isAdminMode}
@@ -991,6 +992,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     onCloseAds={() => closeStreamAds(pastKey)}
                     hideInternalAdsButton={true}
                     separateLightAdsPanel={true}
+                    scrollableStandaloneAds={true}
                     hideClockAdjustment={!isAdminMode}
                     hideReanalyze={!isAdminMode}
                     allowAdTimestampAdjust={isAdminMode}

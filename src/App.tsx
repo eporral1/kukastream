@@ -484,7 +484,11 @@ export default function App({ initialData }: AppProps) {
         />
 
         {/* Main Content Area */}
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
+        <main
+          className={`${
+            isBrandStreamDetail ? 'max-w-[1480px]' : 'max-w-6xl'
+          } mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full`}
+        >
           {/* DB error banner if any */}
           {dbError && !isDbErrorDismissed && (
             <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col gap-2.5 text-amber-900 text-sm shadow-sm relative animate-in fade-in duration-200">
