@@ -14,6 +14,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-App-Client');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -99,8 +102,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const patch: {
         start_sec?: number;
         end_sec?: number;
-        clock_offset_sec?: number;
+        clock_offset_sec?: number | null;
         brand?: string;
+        global_clock_offset_sec?: number;
       } = {};
       if (sourceParams.start_sec !== undefined && sourceParams.start_sec !== null) {
         patch.start_sec = Number(sourceParams.start_sec);
@@ -108,11 +112,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (sourceParams.end_sec !== undefined && sourceParams.end_sec !== null) {
         patch.end_sec = Number(sourceParams.end_sec);
       }
-      if (sourceParams.ad_clock_offset_sec !== undefined && sourceParams.ad_clock_offset_sec !== null) {
-        patch.clock_offset_sec = Number(sourceParams.ad_clock_offset_sec);
+      if (sourceParams.ad_clock_offset_sec !== undefined) {
+        patch.clock_offset_sec =
+          sourceParams.ad_clock_offset_sec === null ? 0 : Number(sourceParams.ad_clock_offset_sec);
       }
       if (sourceParams.brand !== undefined && sourceParams.brand !== null) {
         patch.brand = String(sourceParams.brand);
+      }
+      if (sourceParams.clock_offset_sec !== undefined && sourceParams.clock_offset_sec !== null) {
+        patch.global_clock_offset_sec = Number(sourceParams.clock_offset_sec);
       }
       try {
         const updated = await updateSingleAd(videoId, adId, patch);

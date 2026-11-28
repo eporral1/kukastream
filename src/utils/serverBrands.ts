@@ -784,12 +784,15 @@ export async function getBrandStreamDetail(
         : Math.max(...scopedRows.map((r) => Number(r.authors_count || 0)))
       : Number(meta.authors_count || 0);
 
-  const showStartDate =
-    chartPoints.length > 0 && chartPoints[0].raw_date
+  const showStartDate = isEternal
+    ? chartPoints.length > 0 && chartPoints[0].raw_date
       ? chartPoints[0].raw_date
       : meta.start_date
       ? new Date(meta.start_date).toISOString()
-      : videoFirstDate;
+      : videoFirstDate
+    : meta.start_date
+    ? new Date(meta.start_date).toISOString()
+    : videoFirstDate;
   const showEndDate =
     chartPoints.length > 0 && chartPoints[chartPoints.length - 1].raw_date
       ? chartPoints[chartPoints.length - 1].raw_date

@@ -587,24 +587,51 @@ function finalizeResult(
   };
 }
 
+const videoWriteQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializes all read-modify-write updates on `public.video_ads_cache` for a given `videoId`
+ * so rapid or concurrent offset clicks never overwrite each other in PostgreSQL.
+ */
+function withVideoWriteLock<T>(videoId: string, fn: () => Promise<T>): Promise<T> {
+  const key = String(videoId || '').trim();
+  const prev = videoWriteQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  videoWriteQueues.set(
+    key,
+    next.finally(() => {
+      if (videoWriteQueues.get(key) === next) {
+        videoWriteQueues.delete(key);
+      }
+    })
+  );
+  return next;
+}
+
 /**
  * Fast read-only lookup of a cached PNT/ad analysis and its saved clock_offset_sec from PostgreSQL.
  */
 export async function getCachedVideoAds(videoId: string): Promise<VideoAdsAnalysisResult | null> {
   await ensureAdsTable();
   try {
+    const pending = videoWriteQueues.get(String(videoId || '').trim());
+    if (pending) {
+      await pending.catch(() => {});
+    }
     const cachedRes: any = await executeQuery(
       `SELECT result_json, engine, COALESCE(clock_offset_sec, 0) AS clock_offset_sec
        FROM public.video_ads_cache
-       WHERE video_id = $1 AND version = $2
+       WHERE video_id = $1
        LIMIT 1`,
-      [videoId, CACHE_VERSION]
+      [videoId]
     );
     if (cachedRes.rows?.length > 0) {
       const row = cachedRes.rows[0];
       const parsed = JSON.parse(row.result_json);
       if (parsed && Array.isArray(parsed.ads)) {
-        const savedOffset = Math.round(Number(row.clock_offset_sec) || 0);
+        const colOffset = Math.round(Number(row.clock_offset_sec) || 0);
+        const jsonOffset = Math.round(Number(parsed.clock_offset_sec) || 0);
+        const savedOffset = colOffset !== 0 ? colOffset : jsonOffset;
         return {
           ...parsed,
           clock_offset_sec: savedOffset,
@@ -627,43 +654,45 @@ export async function updateVideoAdsClockOffset(
 ): Promise<{ updated: boolean; clock_offset_sec: number }> {
   await ensureAdsTable();
   const safeOffset = Math.round(Number(clockOffsetSec) || 0);
-  try {
-    const existing: any = await executeQuery(
-      `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
-      [videoId]
-    );
-    if (!existing.rows?.length) {
+  return withVideoWriteLock(videoId, async () => {
+    try {
+      const existing: any = await executeQuery(
+        `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
+        [videoId]
+      );
+      if (!existing.rows?.length) {
+        return { updated: false, clock_offset_sec: safeOffset };
+      }
+
+      let updatedJson = existing.rows[0].result_json;
+      try {
+        const parsed = JSON.parse(updatedJson);
+        if (parsed && typeof parsed === 'object') {
+          parsed.clock_offset_sec = safeOffset;
+          updatedJson = JSON.stringify(parsed);
+        }
+      } catch {
+        // keep original json if parse fails
+      }
+
+      await executeQuery(
+        `UPDATE public.video_ads_cache
+         SET clock_offset_sec = $2, result_json = $3, updated_at = NOW()
+         WHERE video_id = $1`,
+        [videoId, safeOffset, updatedJson]
+      );
+      return { updated: true, clock_offset_sec: safeOffset };
+    } catch (err) {
+      console.warn('[adDetector] Could not update clock_offset_sec:', err);
       return { updated: false, clock_offset_sec: safeOffset };
     }
-
-    let updatedJson = existing.rows[0].result_json;
-    try {
-      const parsed = JSON.parse(updatedJson);
-      if (parsed && typeof parsed === 'object') {
-        parsed.clock_offset_sec = safeOffset;
-        updatedJson = JSON.stringify(parsed);
-      }
-    } catch {
-      // keep original json if parse fails
-    }
-
-    await executeQuery(
-      `UPDATE public.video_ads_cache
-       SET clock_offset_sec = $2, result_json = $3, updated_at = NOW()
-       WHERE video_id = $1`,
-      [videoId, safeOffset, updatedJson]
-    );
-    return { updated: true, clock_offset_sec: safeOffset };
-  } catch (err) {
-    console.warn('[adDetector] Could not update clock_offset_sec:', err);
-    return { updated: false, clock_offset_sec: safeOffset };
-  }
+  });
 }
 
 /**
  * Updates fields on a single detected ad inside `public.video_ads_cache.result_json`
- * (video start_sec/end_sec, individual clock_offset_sec, and/or brand name)
- * without altering the global `clock_offset_sec` or any other ad row.
+ * (video start_sec/end_sec, individual clock_offset_sec, and/or brand name),
+ * and optionally syncs global `clock_offset_sec` atomically in the same DB write.
  */
 export async function updateSingleAd(
   videoId: string,
@@ -671,106 +700,124 @@ export async function updateSingleAd(
   patch: {
     start_sec?: number;
     end_sec?: number;
-    clock_offset_sec?: number;
+    clock_offset_sec?: number | null;
     brand?: string;
+    global_clock_offset_sec?: number;
   }
 ): Promise<{
   updated: boolean;
   ad_id: string;
   ad?: DetectedAd;
   unique_brands?: string[];
+  clock_offset_sec?: number;
 }> {
   await ensureAdsTable();
 
-  try {
-    const existing: any = await executeQuery(
-      `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
-      [videoId]
-    );
-    if (!existing.rows?.length) {
-      return { updated: false, ad_id: adId };
-    }
-
-    const parsed = JSON.parse(existing.rows[0].result_json) as VideoAdsAnalysisResult;
-    if (!parsed || !Array.isArray(parsed.ads)) {
-      return { updated: false, ad_id: adId };
-    }
-
-    let updatedAd: DetectedAd | undefined;
-    parsed.ads = parsed.ads.map((ad) => {
-      if (ad.id !== adId) return ad;
-
-      const next: DetectedAd = { ...ad };
-
-      if (patch.start_sec !== undefined && Number.isFinite(Number(patch.start_sec))) {
-        const safeStart = Math.max(0, Math.round(Number(patch.start_sec)));
-        const origDuration = Math.max(
-          5,
-          Number(ad.duration_sec) || Math.max(5, ad.end_sec - ad.start_sec)
-        );
-        const safeEnd =
-          patch.end_sec !== undefined && Number.isFinite(Number(patch.end_sec))
-            ? Math.max(safeStart + 5, Math.round(Number(patch.end_sec)))
-            : safeStart + origDuration;
-        next.start_sec = safeStart;
-        next.end_sec = safeEnd;
-        next.duration_sec = Math.max(5, safeEnd - safeStart);
-      } else if (patch.end_sec !== undefined && Number.isFinite(Number(patch.end_sec))) {
-        const safeEnd = Math.max(next.start_sec + 5, Math.round(Number(patch.end_sec)));
-        next.end_sec = safeEnd;
-        next.duration_sec = Math.max(5, safeEnd - next.start_sec);
+  return withVideoWriteLock(videoId, async () => {
+    try {
+      const existing: any = await executeQuery(
+        `SELECT result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec
+         FROM public.video_ads_cache
+         WHERE video_id = $1
+         LIMIT 1`,
+        [videoId]
+      );
+      if (!existing.rows?.length) {
+        return { updated: false, ad_id: adId };
       }
 
-      if (patch.clock_offset_sec !== undefined && Number.isFinite(Number(patch.clock_offset_sec))) {
-        const safeClockOffset = Math.round(Number(patch.clock_offset_sec));
-        if (safeClockOffset === 0) {
+      const row = existing.rows[0];
+      const parsed = JSON.parse(row.result_json) as VideoAdsAnalysisResult;
+      if (!parsed || !Array.isArray(parsed.ads)) {
+        return { updated: false, ad_id: adId };
+      }
+
+      let updatedAd: DetectedAd | undefined;
+      parsed.ads = parsed.ads.map((ad) => {
+        if (ad.id !== adId) return ad;
+
+        const next: DetectedAd = { ...ad };
+
+        if (patch.start_sec !== undefined && Number.isFinite(Number(patch.start_sec))) {
+          const safeStart = Math.max(0, Math.round(Number(patch.start_sec)));
+          const origDuration = Math.max(
+            5,
+            Number(ad.duration_sec) || Math.max(5, ad.end_sec - ad.start_sec)
+          );
+          const safeEnd =
+            patch.end_sec !== undefined && Number.isFinite(Number(patch.end_sec))
+              ? Math.max(safeStart + 5, Math.round(Number(patch.end_sec)))
+              : safeStart + origDuration;
+          next.start_sec = safeStart;
+          next.end_sec = safeEnd;
+          next.duration_sec = Math.max(5, safeEnd - safeStart);
+        } else if (patch.end_sec !== undefined && Number.isFinite(Number(patch.end_sec))) {
+          const safeEnd = Math.max(next.start_sec + 5, Math.round(Number(patch.end_sec)));
+          next.end_sec = safeEnd;
+          next.duration_sec = Math.max(5, safeEnd - next.start_sec);
+        }
+
+        if (patch.clock_offset_sec === null) {
           delete next.clock_offset_sec;
-        } else {
-          next.clock_offset_sec = safeClockOffset;
+        } else if (patch.clock_offset_sec !== undefined && Number.isFinite(Number(patch.clock_offset_sec))) {
+          const safeClockOffset = Math.round(Number(patch.clock_offset_sec));
+          if (safeClockOffset === 0) {
+            delete next.clock_offset_sec;
+          } else {
+            next.clock_offset_sec = safeClockOffset;
+          }
         }
+
+        if (patch.brand !== undefined) {
+          const cleanBrand = String(patch.brand).trim().slice(0, 120);
+          if (cleanBrand.length > 0) {
+            next.brand = cleanBrand;
+          }
+        }
+
+        updatedAd = next;
+        return next;
+      });
+
+      if (!updatedAd) {
+        return { updated: false, ad_id: adId };
       }
 
-      if (patch.brand !== undefined) {
-        const cleanBrand = String(patch.brand).trim().slice(0, 120);
-        if (cleanBrand.length > 0) {
-          next.brand = cleanBrand;
-        }
-      }
+      const resolvedGlobalOffset =
+        patch.global_clock_offset_sec !== undefined &&
+        Number.isFinite(Number(patch.global_clock_offset_sec))
+          ? Math.round(Number(patch.global_clock_offset_sec))
+          : Math.round(Number(row.clock_offset_sec ?? parsed.clock_offset_sec ?? 0) || 0);
 
-      updatedAd = next;
-      return next;
-    });
+      parsed.clock_offset_sec = resolvedGlobalOffset;
+      parsed.unique_brands = Array.from(
+        new Set(
+          parsed.ads
+            .map((a) => String(a.brand || '').trim())
+            .filter((b) => b && b !== 'Anunciante / PNT detectado')
+        )
+      );
+      parsed.total_ad_seconds = parsed.ads.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
 
-    if (!updatedAd) {
+      await executeQuery(
+        `UPDATE public.video_ads_cache
+         SET result_json = $2, clock_offset_sec = $3, updated_at = NOW()
+         WHERE video_id = $1`,
+        [videoId, JSON.stringify(parsed), resolvedGlobalOffset]
+      );
+
+      return {
+        updated: true,
+        ad_id: adId,
+        ad: updatedAd,
+        unique_brands: parsed.unique_brands,
+        clock_offset_sec: resolvedGlobalOffset,
+      };
+    } catch (err) {
+      console.warn('[adDetector] Could not update single ad:', err);
       return { updated: false, ad_id: adId };
     }
-
-    parsed.unique_brands = Array.from(
-      new Set(
-        parsed.ads
-          .map((a) => String(a.brand || '').trim())
-          .filter((b) => b && b !== 'Anunciante / PNT detectado')
-      )
-    );
-    parsed.total_ad_seconds = parsed.ads.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
-
-    await executeQuery(
-      `UPDATE public.video_ads_cache
-       SET result_json = $2, updated_at = NOW()
-       WHERE video_id = $1`,
-      [videoId, JSON.stringify(parsed)]
-    );
-
-    return {
-      updated: true,
-      ad_id: adId,
-      ad: updatedAd,
-      unique_brands: parsed.unique_brands,
-    };
-  } catch (err) {
-    console.warn('[adDetector] Could not update single ad:', err);
-    return { updated: false, ad_id: adId };
-  }
+  });
 }
 
 export async function updateSingleAdTimestamp(
@@ -804,54 +851,56 @@ export async function deleteSingleAd(
 }> {
   await ensureAdsTable();
 
-  try {
-    const existing: any = await executeQuery(
-      `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
-      [videoId]
-    );
-    if (!existing.rows?.length) {
-      return { deleted: false, ad_id: adId };
+  return withVideoWriteLock(videoId, async () => {
+    try {
+      const existing: any = await executeQuery(
+        `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
+        [videoId]
+      );
+      if (!existing.rows?.length) {
+        return { deleted: false, ad_id: adId };
+      }
+
+      const parsed = JSON.parse(existing.rows[0].result_json) as VideoAdsAnalysisResult;
+      if (!parsed || !Array.isArray(parsed.ads)) {
+        return { deleted: false, ad_id: adId };
+      }
+
+      const prevCount = parsed.ads.length;
+      parsed.ads = parsed.ads.filter((ad) => ad.id !== adId);
+      if (parsed.ads.length === prevCount) {
+        return { deleted: false, ad_id: adId };
+      }
+
+      parsed.total_ads = parsed.ads.length;
+      parsed.unique_brands = Array.from(
+        new Set(
+          parsed.ads
+            .map((a) => String(a.brand || '').trim())
+            .filter((b) => b && b !== 'Anunciante / PNT detectado')
+        )
+      );
+      parsed.total_ad_seconds = parsed.ads.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
+
+      await executeQuery(
+        `UPDATE public.video_ads_cache
+         SET result_json = $2, updated_at = NOW()
+         WHERE video_id = $1`,
+        [videoId, JSON.stringify(parsed)]
+      );
+
+      return {
+        deleted: true,
+        ad_id: adId,
+        total_ads: parsed.total_ads,
+        total_ad_seconds: parsed.total_ad_seconds,
+        unique_brands: parsed.unique_brands,
+      };
+    } catch (err) {
+      console.warn('[adDetector] Could not delete single ad:', err);
+      throw err;
     }
-
-    const parsed = JSON.parse(existing.rows[0].result_json) as VideoAdsAnalysisResult;
-    if (!parsed || !Array.isArray(parsed.ads)) {
-      return { deleted: false, ad_id: adId };
-    }
-
-    const prevCount = parsed.ads.length;
-    parsed.ads = parsed.ads.filter((ad) => ad.id !== adId);
-    if (parsed.ads.length === prevCount) {
-      return { deleted: false, ad_id: adId };
-    }
-
-    parsed.total_ads = parsed.ads.length;
-    parsed.unique_brands = Array.from(
-      new Set(
-        parsed.ads
-          .map((a) => String(a.brand || '').trim())
-          .filter((b) => b && b !== 'Anunciante / PNT detectado')
-      )
-    );
-    parsed.total_ad_seconds = parsed.ads.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
-
-    await executeQuery(
-      `UPDATE public.video_ads_cache
-       SET result_json = $2, updated_at = NOW()
-       WHERE video_id = $1`,
-      [videoId, JSON.stringify(parsed)]
-    );
-
-    return {
-      deleted: true,
-      ad_id: adId,
-      total_ads: parsed.total_ads,
-      total_ad_seconds: parsed.total_ad_seconds,
-      unique_brands: parsed.unique_brands,
-    };
-  } catch (err) {
-    console.warn('[adDetector] Could not delete single ad:', err);
-    throw err;
-  }
+  });
 }
 
 /**

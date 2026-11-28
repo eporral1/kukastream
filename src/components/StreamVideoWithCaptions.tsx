@@ -403,73 +403,86 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
   // Manual real-clock adjustment in seconds to align DB start_date with the on-screen broadcast clock
   const hasManualOffsetRef = useRef<boolean>(false);
-  const offsetSaveTimerRef = useRef<number | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [clockOffsetSec, setClockOffsetSec] = useState<number>(() => {
     if (typeof initialAdsAnalysis?.clock_offset_sec === 'number' && Number.isFinite(initialAdsAnalysis.clock_offset_sec)) {
       return Math.round(initialAdsAnalysis.clock_offset_sec);
     }
-    try {
-      const saved = window.localStorage.getItem(`stream_clock_offset_${videoId}`);
-      const num = saved !== null ? Number(saved) : 0;
-      return Number.isFinite(num) ? num : 0;
-    } catch {
-      return 0;
-    }
+    return 0;
   });
+  const clockOffsetSecRef = useRef<number>(clockOffsetSec);
+  useEffect(() => {
+    clockOffsetSecRef.current = clockOffsetSec;
+  }, [clockOffsetSec]);
+
+  const enqueueDbPatch = useCallback((payload: Record<string, unknown>) => {
+    saveQueueRef.current = saveQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await fetch('/api/detect-ads', {
+            method: 'PATCH',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-App-Client': 'kukastream-web',
+            },
+            body: JSON.stringify(payload),
+          });
+        } catch {
+          // ignore background persistence error
+        }
+      });
+  }, []);
 
   const persistOffsetToDb = useCallback(
     (nextOffset: number) => {
       if (!videoId) return;
-      if (offsetSaveTimerRef.current !== null) {
-        window.clearTimeout(offsetSaveTimerRef.current);
-      }
-      offsetSaveTimerRef.current = window.setTimeout(() => {
-        fetch('/api/detect-ads', {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-App-Client': 'kukastream-web',
-          },
-          body: JSON.stringify({
-            video_id: videoId,
-            clock_offset_sec: nextOffset,
-          }),
-        }).catch(() => {
-          // ignore background persistence error
-        });
-      }, 350);
-    },
-    [videoId]
-  );
-
-  const adjustClockOffset = useCallback(
-    (deltaSec: number | null) => {
-      hasManualOffsetRef.current = true;
-      setClockOffsetSec((prev) => {
-        const next = deltaSec === null ? 0 : prev + deltaSec;
-        try {
-          if (next === 0) {
-            window.localStorage.removeItem(`stream_clock_offset_${videoId}`);
-          } else {
-            window.localStorage.setItem(`stream_clock_offset_${videoId}`, String(next));
-          }
-        } catch {
-          // ignore storage errors
-        }
-        persistOffsetToDb(next);
-        return next;
+      enqueueDbPatch({
+        video_id: videoId,
+        clock_offset_sec: nextOffset,
       });
     },
-    [videoId, persistOffsetToDb]
+    [videoId, enqueueDbPatch]
   );
 
-  // Per-row individual ad timestamp adjustment (+/-10s) without changing the global clock offset
+  // Per-row individual ad timestamp adjustment (-10s/-1s/+1s/+10s) and clock offset adjustment
   const adsAnalysisRef = useRef<VideoAdsAnalysis | null>(adsAnalysis);
   useEffect(() => {
     adsAnalysisRef.current = adsAnalysis;
   }, [adsAnalysis]);
 
-  const adSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const adjustClockOffset = useCallback(
+    (deltaSec: number | null) => {
+      hasManualOffsetRef.current = true;
+      const prev = clockOffsetSecRef.current;
+      const next = deltaSec === null ? 0 : prev + Math.round(deltaSec);
+      clockOffsetSecRef.current = next;
+      setClockOffsetSec(next);
+
+      if (adsAnalysisRef.current) {
+        const nextAnalysis: VideoAdsAnalysis = {
+          ...adsAnalysisRef.current,
+          clock_offset_sec: next,
+        };
+        adsAnalysisRef.current = nextAnalysis;
+        setAdsAnalysis(nextAnalysis);
+      }
+
+      try {
+        if (next === 0) {
+          window.localStorage.removeItem(`stream_clock_offset_${videoId}`);
+        } else {
+          window.localStorage.setItem(`stream_clock_offset_${videoId}`, String(next));
+        }
+      } catch {
+        // ignore storage errors
+      }
+      persistOffsetToDb(next);
+    },
+    [videoId, persistOffsetToDb]
+  );
+
   const handleAdjustAdTimestamp = useCallback(
     (adId: string, deltaSec: number) => {
       if (!adId || !Number.isFinite(deltaSec)) return;
@@ -490,9 +503,11 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         nextStart + 5,
         Math.round((Number(targetAd.end_sec) || prevStart + origDuration) + appliedDelta)
       );
+      const currentAdClockOffset = Math.round(Number(targetAd.clock_offset_sec) || 0);
 
       const nextAnalysis: VideoAdsAnalysis = {
         ...current,
+        clock_offset_sec: clockOffsetSecRef.current,
         ads: current.ads.map((ad) =>
           ad.id === adId
             ? {
@@ -509,35 +524,19 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       setAdsAnalysis(nextAnalysis);
 
       if (!videoId) return;
-      const existingTimer = adSaveTimersRef.current.get(adId);
-      if (existingTimer !== undefined) {
-        window.clearTimeout(existingTimer);
-      }
-      const timerId = window.setTimeout(() => {
-        adSaveTimersRef.current.delete(adId);
-        fetch('/api/detect-ads', {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-App-Client': 'kukastream-web',
-          },
-          body: JSON.stringify({
-            video_id: videoId,
-            ad_id: adId,
-            start_sec: nextStart,
-            end_sec: nextEnd,
-          }),
-        }).catch(() => {
-          // ignore background persistence error
-        });
-      }, 350);
-      adSaveTimersRef.current.set(adId, timerId);
+      enqueueDbPatch({
+        video_id: videoId,
+        ad_id: adId,
+        start_sec: nextStart,
+        end_sec: nextEnd,
+        ad_clock_offset_sec: currentAdClockOffset,
+        clock_offset_sec: clockOffsetSecRef.current,
+      });
     },
-    [videoId]
+    [videoId, enqueueDbPatch]
   );
 
   // Per-row individual real-clock adjustment (-1h/-1m/-10s/+10s/+1m/+1h) without moving video seek or global offset
-  const adClockSaveTimersRef = useRef<Map<string, number>>(new Map());
   const handleAdjustAdClockOffset = useCallback(
     (adId: string, deltaSec: number | null) => {
       if (!adId) return;
@@ -549,9 +548,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
       const prevOffset = Math.round(Number(targetAd.clock_offset_sec) || 0);
       const nextOffset = deltaSec === null ? 0 : prevOffset + Math.round(deltaSec);
+      const currentStart = Math.max(0, Math.round(Number(targetAd.start_sec) || 0));
+      const currentEnd = Math.max(
+        currentStart + 5,
+        Math.round(Number(targetAd.end_sec) || currentStart + 15)
+      );
 
       const nextAnalysis: VideoAdsAnalysis = {
         ...current,
+        clock_offset_sec: clockOffsetSecRef.current,
         ads: current.ads.map((ad) =>
           ad.id === adId
             ? {
@@ -566,30 +571,16 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       setAdsAnalysis(nextAnalysis);
 
       if (!videoId) return;
-      const existingTimer = adClockSaveTimersRef.current.get(adId);
-      if (existingTimer !== undefined) {
-        window.clearTimeout(existingTimer);
-      }
-      const timerId = window.setTimeout(() => {
-        adClockSaveTimersRef.current.delete(adId);
-        fetch('/api/detect-ads', {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-App-Client': 'kukastream-web',
-          },
-          body: JSON.stringify({
-            video_id: videoId,
-            ad_id: adId,
-            ad_clock_offset_sec: nextOffset,
-          }),
-        }).catch(() => {
-          // ignore background persistence error
-        });
-      }, 350);
-      adClockSaveTimersRef.current.set(adId, timerId);
+      enqueueDbPatch({
+        video_id: videoId,
+        ad_id: adId,
+        start_sec: currentStart,
+        end_sec: currentEnd,
+        ad_clock_offset_sec: nextOffset,
+        clock_offset_sec: clockOffsetSecRef.current,
+      });
     },
-    [videoId]
+    [videoId, enqueueDbPatch]
   );
 
   // Per-row editable brand name persisted to PostgreSQL
@@ -620,22 +611,14 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       setAdsAnalysis(nextAnalysis);
 
       if (!videoId) return;
-      fetch('/api/detect-ads', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-App-Client': 'kukastream-web',
-        },
-        body: JSON.stringify({
-          video_id: videoId,
-          ad_id: adId,
-          brand: cleanBrand,
-        }),
-      }).catch(() => {
-        // ignore background persistence error
+      enqueueDbPatch({
+        video_id: videoId,
+        ad_id: adId,
+        brand: cleanBrand,
+        clock_offset_sec: clockOffsetSecRef.current,
       });
     },
-    [videoId]
+    [videoId, enqueueDbPatch]
   );
 
   // Per-row delete single PNT / ad persisted to PostgreSQL
@@ -986,26 +969,20 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     let cancelled = false;
     downloadTriggeredRef.current = false;
     hasManualOffsetRef.current = false;
-    if (offsetSaveTimerRef.current !== null) {
-      window.clearTimeout(offsetSaveTimerRef.current);
-      offsetSaveTimerRef.current = null;
-    }
     setCues([]);
     setCaptionStatus('idle');
     setDownloadProgress(0);
+    adsAnalysisRef.current = initialAdsAnalysis || null;
     setAdsAnalysis(initialAdsAnalysis || null);
     setAdsError(null);
     setShowAdsPanel(Boolean(defaultShowAdsPanel));
-    if (typeof initialAdsAnalysis?.clock_offset_sec === 'number') {
-      setClockOffsetSec(initialAdsAnalysis.clock_offset_sec);
+    if (typeof initialAdsAnalysis?.clock_offset_sec === 'number' && Number.isFinite(initialAdsAnalysis.clock_offset_sec)) {
+      const initialOffset = Math.round(initialAdsAnalysis.clock_offset_sec);
+      clockOffsetSecRef.current = initialOffset;
+      setClockOffsetSec(initialOffset);
     } else {
-      try {
-        const saved = window.localStorage.getItem(`stream_clock_offset_${videoId}`);
-        const num = saved !== null ? Number(saved) : 0;
-        setClockOffsetSec(Number.isFinite(num) ? num : 0);
-      } catch {
-        setClockOffsetSec(0);
-      }
+      clockOffsetSecRef.current = 0;
+      setClockOffsetSec(0);
     }
     if (!hideSubtitles) {
       scheduleMountProbe(() => fetchCachedCaptions(false), () => cancelled);
@@ -1021,16 +998,19 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             .then((r) => r.json())
             .then((data) => {
               if (cancelled || !data?.success || !data?.found) return;
+              adsAnalysisRef.current = data as VideoAdsAnalysis;
               setAdsAnalysis(data as VideoAdsAnalysis);
               if (typeof data.clock_offset_sec === 'number' && !hasManualOffsetRef.current) {
-                setClockOffsetSec(data.clock_offset_sec);
+                const dbOffset = Math.round(data.clock_offset_sec);
+                clockOffsetSecRef.current = dbOffset;
+                setClockOffsetSec(dbOffset);
                 try {
-                  if (data.clock_offset_sec === 0) {
+                  if (dbOffset === 0) {
                     window.localStorage.removeItem(`stream_clock_offset_${videoId}`);
                   } else {
                     window.localStorage.setItem(
                       `stream_clock_offset_${videoId}`,
-                      String(data.clock_offset_sec)
+                      String(dbOffset)
                     );
                   }
                 } catch {
@@ -1047,10 +1027,6 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
     return () => {
       cancelled = true;
-      if (offsetSaveTimerRef.current !== null) {
-        window.clearTimeout(offsetSaveTimerRef.current);
-        offsetSaveTimerRef.current = null;
-      }
     };
   }, [fetchCachedCaptions, videoId, defaultShowAdsPanel, initialAdsAnalysis, hideSubtitles]);
 
