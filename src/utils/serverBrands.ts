@@ -20,9 +20,24 @@ export interface BrandMeasuredStream {
   peak_viewers: number;
   ads_count: number;
   unique_brands: string[];
+  has_gov_ads?: boolean;
+  gov_ads_count?: number;
+  gov_brands?: string[];
   total_ad_seconds: number;
   clock_offset_sec: number;
   analyzed_at: string;
+}
+
+const GOV_BRAND_REGEX =
+  /\b(gobierno|municipalidad|municipio|ministerio|secretar[ií]a|subsecretar[ií]a|intendencia|presidencia\s+de\s+la\s+naci[oó]n|estado\s+nacional|provincia\s+de|ciudad\s+de\s+buenos\s+aires|buenos\s+aires\s+ciudad|gcba|pba|anses|afip|arca|pami|renaper|conicet|enacom|senasa|inta|inti|banco\s+naci[oó]n|banco\s+provincia|banco\s+ciudad|bna|bapro|cuenta\s+dni|loter[ií]a\s+de\s+la\s+(provincia|ciudad)|aysa|trenes\s+argentinos|aerol[ií]neas\s+argentinas|correo\s+argentino|legislatura|senado|c[aá]mara\s+de\s+diputados|defensor[ií]a|ente\s+de\s+turismo)\b/i;
+
+const GOV_CATEGORY_REGEX =
+  /\b(gobierno|estatal|municipal|pauta\s+oficial|organismo\s+p[uú]blico)\b/i;
+
+export function isGovernmentOrStateAd(ad: Pick<DetectedAd, 'brand' | 'category'>): boolean {
+  const brand = String(ad?.brand || '').trim();
+  const category = String(ad?.category || '').trim();
+  return GOV_CATEGORY_REGEX.test(category) || GOV_BRAND_REGEX.test(brand);
 }
 
 export interface BrandsListSummary {
@@ -442,6 +457,10 @@ export async function listMeasuredBrandStreams(): Promise<{
             const brands = Array.from(
               new Set(progAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
             );
+            const govAds = progAds.filter((a) => isGovernmentOrStateAd(a));
+            const govBrands = Array.from(
+              new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
+            );
             const adSeconds = progAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
             matchedItems.push({
               stream_key: `${entry.video_id}--${prog.title_hash}`,
@@ -460,6 +479,9 @@ export async function listMeasuredBrandStreams(): Promise<{
               peak_viewers: Number(prog.peak_viewers || prog.avg_viewers || 0),
               ads_count: progAds.length,
               unique_brands: brands,
+              has_gov_ads: govAds.length > 0,
+              gov_ads_count: govAds.length,
+              gov_brands: govBrands,
               total_ad_seconds: adSeconds,
               clock_offset_sec: entry.clock_offset_sec,
               analyzed_at: entry.updated_at,
@@ -492,6 +514,10 @@ export async function listMeasuredBrandStreams(): Promise<{
           const brands = Array.from(
             new Set(allAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
           );
+          const govAds = allAds.filter((a) => isGovernmentOrStateAd(a));
+          const govBrands = Array.from(
+            new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
+          );
           const adSeconds = allAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
           streams.push({
             stream_key: `${entry.video_id}--${tHash}`,
@@ -516,6 +542,9 @@ export async function listMeasuredBrandStreams(): Promise<{
             peak_viewers: Number(fallbackProg?.peak_viewers || vStats?.peak_viewers || meta.max_users || 0),
             ads_count: allAds.length,
             unique_brands: brands,
+            has_gov_ads: govAds.length > 0,
+            gov_ads_count: govAds.length,
+            gov_brands: govBrands,
             total_ad_seconds: adSeconds,
             clock_offset_sec: entry.clock_offset_sec,
             analyzed_at: entry.updated_at,
@@ -531,6 +560,10 @@ export async function listMeasuredBrandStreams(): Promise<{
       if (isStreamTitleBlocked(title)) continue;
       const brands = Array.from(
         new Set(allAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
+      );
+      const govAds = allAds.filter((a) => isGovernmentOrStateAd(a));
+      const govBrands = Array.from(
+        new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
       );
       const adSeconds = allAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
       const avgViewers = Number(vStats?.avg_viewers || meta.concurrent_viewers || meta.max_users || 0);
@@ -559,6 +592,9 @@ export async function listMeasuredBrandStreams(): Promise<{
         peak_viewers: peakViewers,
         ads_count: allAds.length,
         unique_brands: brands,
+        has_gov_ads: govAds.length > 0,
+        gov_ads_count: govAds.length,
+        gov_brands: govBrands,
         total_ad_seconds: adSeconds,
         clock_offset_sec: entry.clock_offset_sec,
         analyzed_at: entry.updated_at,

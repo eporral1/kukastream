@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Megaphone,
   RefreshCw,
@@ -17,6 +17,64 @@ import {
   Square,
 } from 'lucide-react';
 import { formatNumber } from '../data/mockData';
+
+function estimateTwoLineBrandCount(
+  brandCounts: Array<[string, number]>,
+  totalAds: number,
+  availableWidth: number
+): number {
+  if (brandCounts.length <= 1) return brandCounts.length;
+  const width = Math.max(260, availableWidth || 480);
+  const GAP = 6;
+  const estimateBtnWidth = (label: string) => Math.ceil(label.length * 6.9 + 24);
+  const todasWidth = estimateBtnWidth(`Todas (${totalAds})`);
+
+  // 1. Check if all brands fit in 2 lines without needing a "Ver más" button
+  let line = 1;
+  let lineUsed = todasWidth;
+  let allFit = true;
+  for (const [brand, count] of brandCounts) {
+    const w = estimateBtnWidth(`${brand} (${count})`);
+    if (lineUsed + GAP + w <= width) {
+      lineUsed += GAP + w;
+    } else if (line === 1) {
+      line = 2;
+      lineUsed = w;
+    } else {
+      allFit = false;
+      break;
+    }
+  }
+  if (allFit) return brandCounts.length;
+
+  // 2. Simulate 2 lines reserving space at the end of line 2 for the "Ver más" button
+  const verMasReserve = estimateBtnWidth('Ver más (+99)') + GAP;
+  line = 1;
+  lineUsed = todasWidth;
+  let fitCount = 0;
+
+  for (const [brand, count] of brandCounts) {
+    const w = estimateBtnWidth(`${brand} (${count})`);
+    const maxLineWidth = line === 2 ? Math.max(110, width - verMasReserve) : width;
+    if (lineUsed + GAP + w <= maxLineWidth) {
+      lineUsed += GAP + w;
+      fitCount++;
+    } else if (line === 1) {
+      line = 2;
+      const line2Max = Math.max(110, width - verMasReserve);
+      if (w <= line2Max) {
+        lineUsed = w;
+        fitCount++;
+      } else {
+        break;
+      }
+    } else {
+      break;
+    }
+  }
+
+  return Math.max(1, fitCount);
+}
 
 export interface DetectedAdItem {
   id: string;
@@ -138,12 +196,20 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   deletingAds = false,
 }) => {
   const [selectedBrand, setSelectedBrand] = useState<string>('ALL');
+  const [showAllBrandTags, setShowAllBrandTags] = useState<boolean>(false);
+  const [brandRowWidth, setBrandRowWidth] = useState<number>(480);
+  const [collapsedBrandLimit, setCollapsedBrandLimit] = useState<number>(6);
+  const brandTagsContainerRef = useRef<HTMLDivElement | null>(null);
   const [editingBrandAdId, setEditingBrandAdId] = useState<string | null>(null);
   const [editingBrandValue, setEditingBrandValue] = useState<string>('');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
   const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
   const isDark = variant === 'dark';
   const isScrollableLight = !isDark && (scrollableSidePanel || scrollableStandalone);
+
+  useEffect(() => {
+    setShowAllBrandTags(false);
+  }, [videoId]);
 
   const brandCounts = useMemo(() => {
     if (!analysis?.ads) return [];
@@ -158,6 +224,67 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
     if (selectedBrand === 'ALL') return 'ALL';
     return brandCounts.some(([b]) => b === selectedBrand) ? selectedBrand : 'ALL';
   }, [selectedBrand, brandCounts]);
+
+  useEffect(() => {
+    const el = brandTagsContainerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = el.clientWidth;
+      if (w > 0) {
+        setBrandRowWidth((prev) => (Math.abs(prev - w) > 4 ? w : prev));
+      }
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+  }, [brandCounts.length]);
+
+  useEffect(() => {
+    const estimated = estimateTwoLineBrandCount(
+      brandCounts,
+      analysis?.total_ads || 0,
+      brandRowWidth
+    );
+    setCollapsedBrandLimit(estimated);
+  }, [brandCounts, analysis?.total_ads, brandRowWidth]);
+
+  // Enforce strictly <= 2 rows in the DOM when collapsed so tags + "Ver más" never wrap to a 3rd line
+  useLayoutEffect(() => {
+    if (showAllBrandTags) return;
+    const container = brandTagsContainerRef.current;
+    if (!container) return;
+    const children = Array.from(container.children) as HTMLElement[];
+    if (children.length <= 2) return;
+    const rowTops = new Set<number>();
+    for (const child of children) {
+      rowTops.add(Math.round(child.offsetTop / 6));
+    }
+    if (rowTops.size > 2 && collapsedBrandLimit > 1) {
+      setCollapsedBrandLimit((prev) => Math.max(1, prev - 1));
+    }
+  }, [showAllBrandTags, collapsedBrandLimit, brandCounts, brandRowWidth, effectiveSelectedBrand]);
+
+  const visibleBrandCounts = useMemo(() => {
+    if (showAllBrandTags || collapsedBrandLimit >= brandCounts.length) {
+      return brandCounts;
+    }
+    const sliced = brandCounts.slice(0, collapsedBrandLimit);
+    if (
+      effectiveSelectedBrand !== 'ALL' &&
+      !sliced.some(([b]) => b === effectiveSelectedBrand)
+    ) {
+      const selectedEntry = brandCounts.find(([b]) => b === effectiveSelectedBrand);
+      if (selectedEntry && sliced.length > 0) {
+        return [...sliced.slice(0, Math.max(0, sliced.length - 1)), selectedEntry];
+      }
+    }
+    return sliced;
+  }, [showAllBrandTags, collapsedBrandLimit, brandCounts, effectiveSelectedBrand]);
+
+  const hiddenBrandTagsCount = Math.max(0, brandCounts.length - visibleBrandCounts.length);
 
   const filteredAds = useMemo(() => {
     if (!analysis?.ads) return [];
@@ -466,9 +593,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
         )}
       </div>
 
-      {/* Brand Filter Row */}
+      {/* Brand Filter Row (capped at 2 lines when collapsed, with "Ver más" toggle) */}
       {brandCounts.length > 1 && (
         <div
+          ref={brandTagsContainerRef}
           className={
             isDark
               ? 'px-3.5 py-2 border-b border-white/10 flex items-center gap-1.5 flex-wrap bg-gray-950'
@@ -480,7 +608,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           <button
             type="button"
             onClick={() => setSelectedBrand('ALL')}
-            className={`text-xs font-semibold px-2.5 py-1 rounded border transition-colors cursor-pointer ${
+            className={`text-xs font-semibold px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               effectiveSelectedBrand === 'ALL'
                 ? isDark
                   ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
@@ -492,12 +620,12 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           >
             Todas ({analysis.total_ads})
           </button>
-          {brandCounts.map(([brand, count]) => (
+          {visibleBrandCounts.map(([brand, count]) => (
             <button
               key={brand}
               type="button"
               onClick={() => setSelectedBrand(brand)}
-              className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors cursor-pointer ${
+              className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
                 effectiveSelectedBrand === brand
                   ? isDark
                     ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
@@ -510,6 +638,19 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
               {brand} ({count})
             </button>
           ))}
+          {(hiddenBrandTagsCount > 0 || showAllBrandTags) && (
+            <button
+              type="button"
+              onClick={() => setShowAllBrandTags((prev) => !prev)}
+              className={`text-xs font-bold px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                isDark
+                  ? 'bg-gray-800 text-blue-300 border-blue-500/30 hover:bg-gray-700 hover:text-blue-200'
+                  : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+              }`}
+            >
+              {showAllBrandTags ? 'Ver menos' : `Ver más (+${hiddenBrandTagsCount})`}
+            </button>
+          )}
         </div>
       )}
 
@@ -573,22 +714,36 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                   {/* Left column: metadata, controls & truncated caption excerpt */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                      {/* Timestamp button (with optional per-row -10s / +10s adjustment) or YouTube link */}
+                      {/* Timestamp button (with optional per-row -10s / -1s / +1s / +10s adjustment) or YouTube link */}
                       {onSeekToSecond ? (
                         <div className="inline-flex items-center gap-1 shrink-0">
                           {onAdjustAdTimestamp && (
-                            <button
-                              type="button"
-                              onClick={() => onAdjustAdTimestamp(ad.id, -10)}
-                              className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                                isDark
-                                  ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
-                                  : 'bg-white hover:bg-gray-100 text-black border-gray-300'
-                              }`}
-                              title="Atrasar este anuncio 10 segundos (solo este renglón)"
-                            >
-                              -10s
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onAdjustAdTimestamp(ad.id, -10)}
+                                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                                  isDark
+                                    ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
+                                    : 'bg-white hover:bg-gray-100 text-black border-gray-300'
+                                }`}
+                                title="Atrasar este anuncio 10 segundos (solo este renglón)"
+                              >
+                                -10s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAdjustAdTimestamp(ad.id, -1)}
+                                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                                  isDark
+                                    ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
+                                    : 'bg-white hover:bg-gray-100 text-black border-gray-300'
+                                }`}
+                                title="Atrasar este anuncio 1 segundo (solo este renglón)"
+                              >
+                                -1s
+                              </button>
+                            </>
                           )}
                           <button
                             type="button"
@@ -606,18 +761,32 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                             <span>{formatOffsetTime(ad.start_sec)}</span>
                           </button>
                           {onAdjustAdTimestamp && (
-                            <button
-                              type="button"
-                              onClick={() => onAdjustAdTimestamp(ad.id, 10)}
-                              className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                                isDark
-                                  ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
-                                  : 'bg-white hover:bg-gray-100 text-black border-gray-300'
-                              }`}
-                              title="Adelantar este anuncio 10 segundos (solo este renglón)"
-                            >
-                              +10s
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onAdjustAdTimestamp(ad.id, 1)}
+                                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                                  isDark
+                                    ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
+                                    : 'bg-white hover:bg-gray-100 text-black border-gray-300'
+                                }`}
+                                title="Adelantar este anuncio 1 segundo (solo este renglón)"
+                              >
+                                +1s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAdjustAdTimestamp(ad.id, 10)}
+                                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                                  isDark
+                                    ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
+                                    : 'bg-white hover:bg-gray-100 text-black border-gray-300'
+                                }`}
+                                title="Adelantar este anuncio 10 segundos (solo este renglón)"
+                              >
+                                +10s
+                              </button>
+                            </>
                           )}
                         </div>
                       ) : (
@@ -799,20 +968,6 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                               >
                                 -10s
                               </button>
-                              {adClockOffset !== 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => onAdjustAdClockOffset(ad.id, null)}
-                                  className={`px-1.5 py-0.5 border-l font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                                    isDark
-                                      ? 'border-white/10 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                                      : 'border-gray-200 bg-amber-100 text-black hover:bg-amber-200'
-                                  }`}
-                                  title="Clic para volver el ajuste horario de este anuncio a 0s"
-                                >
-                                  {formatSignedOffset(adClockOffset)}
-                                </button>
-                              )}
                               <button
                                 type="button"
                                 onClick={() => onAdjustAdClockOffset(ad.id, 10)}

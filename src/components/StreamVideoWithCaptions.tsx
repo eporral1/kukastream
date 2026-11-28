@@ -1568,65 +1568,55 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
                       className="inline-flex items-center bg-black/50 border border-white/10 rounded overflow-hidden font-mono text-[10px]"
                       title="Ajustar horario real para sincronizar con el reloj en pantalla (actualiza captions, PNTs y audiencia)"
                     >
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(-3600)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Restar 1 hora"
-                >
-                  -1h
-                </button>
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(-60)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
-                  title="Restar 1 minuto"
-                >
-                  -1m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(-10)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
-                  title="Restar 10 segundos"
-                >
-                  -10s
-                </button>
-                {clockOffsetSec !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => adjustClockOffset(null)}
-                    className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border-l border-white/10 font-semibold transition-colors cursor-pointer"
-                    title="Clic para volver el ajuste a 0s"
-                  >
-                    {formatSignedClockOffset(clockOffsetSec)}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(10)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
-                  title="Sumar 10 segundos"
-                >
-                  +10s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(60)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
-                  title="Sumar 1 minuto"
-                >
-                  +1m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => adjustClockOffset(3600)}
-                  className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
-                  title="Sumar 1 hora"
-                >
-                      +1h
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(-3600)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                        title="Restar 1 hora"
+                      >
+                        -1h
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(-60)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
+                        title="Restar 1 minuto"
+                      >
+                        -1m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(-10)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
+                        title="Restar 10 segundos"
+                      >
+                        -10s
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(10)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
+                        title="Sumar 10 segundos"
+                      >
+                        +10s
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(60)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
+                        title="Sumar 1 minuto"
+                      >
+                        +1m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustClockOffset(3600)}
+                        className="px-1.5 py-0.5 text-gray-400 hover:text-white hover:bg-white/10 border-l border-white/10 transition-colors cursor-pointer"
+                        title="Sumar 1 hora"
+                      >
+                        +1h
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

@@ -31,9 +31,29 @@ export interface BrandMeasuredStream {
   peak_viewers: number;
   ads_count: number;
   unique_brands: string[];
+  has_gov_ads?: boolean;
+  gov_ads_count?: number;
+  gov_brands?: string[];
   total_ad_seconds: number;
   clock_offset_sec: number;
   analyzed_at: string;
+}
+
+const CLIENT_GOV_BRAND_REGEX =
+  /\b(gobierno|municipalidad|municipio|ministerio|secretar[ií]a|subsecretar[ií]a|intendencia|presidencia\s+de\s+la\s+naci[oó]n|estado\s+nacional|provincia\s+de|ciudad\s+de\s+buenos\s+aires|buenos\s+aires\s+ciudad|gcba|pba|anses|afip|arca|pami|renaper|conicet|enacom|senasa|inta|inti|banco\s+naci[oó]n|banco\s+provincia|banco\s+ciudad|bna|bapro|cuenta\s+dni|loter[ií]a\s+de\s+la\s+(provincia|ciudad)|aysa|trenes\s+argentinos|aerol[ií]neas\s+argentinas|correo\s+argentino|legislatura|senado|c[aá]mara\s+de\s+diputados|defensor[ií]a|ente\s+de\s+turismo)\b/i;
+
+function getStreamGovernmentBrands(stream: BrandMeasuredStream): string[] {
+  if (Array.isArray(stream.gov_brands) && stream.gov_brands.length > 0) {
+    return stream.gov_brands;
+  }
+  return (stream.unique_brands || []).filter((b) => CLIENT_GOV_BRAND_REGEX.test(String(b || '')));
+}
+
+function streamHasGovernmentAds(stream: BrandMeasuredStream): boolean {
+  if (stream.has_gov_ads || (stream.gov_ads_count && stream.gov_ads_count > 0)) {
+    return true;
+  }
+  return getStreamGovernmentBrands(stream).length > 0;
 }
 
 export interface BrandsListSummary {
@@ -71,7 +91,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBrand, setSelectedBrand] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<BrandsSortOption>('ads');
+  const [sortBy, setSortBy] = useState<BrandsSortOption>('viewers');
   const [heroImgFailed, setHeroImgFailed] = useState<boolean>(false);
 
   const fetchMeasuredStreams = useCallback(async () => {
@@ -150,6 +170,13 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
     });
   }, [streams, searchQuery, selectedBrand, sortBy]);
 
+  // Mini-ranking del hero siempre ordenado por espectadores promedio
+  const heroRankingStreams = useMemo(() => {
+    return [...filteredStreams].sort(
+      (a, b) => b.avg_viewers - a.avg_viewers || b.ads_count - a.ads_count
+    );
+  }, [filteredStreams]);
+
   const scrollToStreams = () => {
     const el = document.getElementById('emisiones-auditadas');
     el?.scrollIntoView({ behavior: 'smooth' });
@@ -201,7 +228,8 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             </p>
           </div>
 
-          {/* Right Editorial Photography Column */}
+          {/* Right Mini-Ranking Column (reemplaza la imagen del hero por una versión muy reducida del ranking) */}
+          {/* Hero image original comentado:
           <div className="lg:col-span-6">
             <div className="relative h-64 sm:h-80 lg:h-full min-h-[300px] w-full rounded-2xl overflow-hidden border border-slate-200/80 shadow-sm bg-slate-900">
               {!heroImgFailed ? (
@@ -224,6 +252,110 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                   reporte por emisión.
                 </p>
               </div>
+            </div>
+          </div>
+          */}
+          <div className="lg:col-span-6 flex flex-col justify-center">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+              <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Ranking de emisiones auditadas
+                </span>
+                <button
+                  type="button"
+                  onClick={scrollToStreams}
+                  className="text-[11px] font-bold text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
+                >
+                  Ver todas ({filteredStreams.length}) →
+                </button>
+              </div>
+
+              {isLoading && streams.length === 0 ? (
+                <div className="divide-y divide-slate-100">
+                  {[...Array(5)].map((_, i) => (
+                    <div key={i} className="px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
+                      <div className="flex items-center gap-2.5 flex-1">
+                        <div className="w-5 h-5 rounded-full bg-slate-200 shrink-0" />
+                        <div className="w-8 h-8 rounded-full bg-slate-200 shrink-0" />
+                        <div className="h-3.5 bg-slate-200 rounded w-28" />
+                      </div>
+                      <div className="h-4 bg-slate-200 rounded w-16" />
+                    </div>
+                  ))}
+                </div>
+              ) : heroRankingStreams.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No hay emisiones auditadas disponibles.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {heroRankingStreams.slice(0, 5).map((stream, index) => {
+                    let badgeStyle = 'bg-gray-100 text-gray-600';
+                    if (index === 0) badgeStyle = 'bg-amber-400 text-amber-950';
+                    else if (index === 1) badgeStyle = 'bg-slate-300 text-slate-800';
+                    else if (index === 2) badgeStyle = 'bg-amber-700 text-amber-100';
+
+                    const detailHref = `/brands/${encodeURIComponent(stream.stream_key)}`;
+
+                    return (
+                      <a
+                        key={stream.stream_key}
+                        href={detailHref}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          trackEvent('open_brand_stream_detail', {
+                            stream_key: stream.stream_key,
+                            channel: stream.channel,
+                            ads_count: stream.ads_count,
+                            source: 'hero_mini_ranking',
+                          });
+                          onNavigateBrandStream(stream.stream_key);
+                        }}
+                        className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors group cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center font-black text-[10px] shrink-0 tabular-nums ${badgeStyle}`}
+                          >
+                            {index + 1}
+                          </span>
+                          <img
+                            src={stream.thumb}
+                            alt={stream.channel_name}
+                            className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${stream.video_id}/hqdefault.jpg`;
+                            }}
+                          />
+                          <span className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                            {stream.channel_name}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-4 sm:gap-5 shrink-0">
+                          <div className="flex flex-col items-end text-right leading-none">
+                            <span className="font-extrabold text-sm sm:text-base text-blue-600 tabular-nums">
+                              {formatNumber(stream.avg_viewers)}
+                            </span>
+                            <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 mt-0.5">
+                              espectadores
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col items-end text-right leading-none min-w-[46px]">
+                            <span className="font-extrabold text-sm sm:text-base text-amber-600 tabular-nums">
+                              {formatNumber(stream.ads_count)}
+                            </span>
+                            <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 mt-0.5">
+                              {stream.ads_count === 1 ? 'anuncio' : 'anuncios'}
+                            </span>
+                          </div>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -428,9 +560,9 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             onChange={(e) => setSortBy(e.target.value as BrandsSortOption)}
             className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 shadow-2xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none cursor-pointer shrink-0"
           >
+            <option value="viewers">Mayor audiencia promedio</option>
             <option value="ads">Más anuncios medidos</option>
             <option value="recent">Más recientes</option>
-            <option value="viewers">Mayor audiencia promedio</option>
           </select>
         </div>
 
@@ -505,6 +637,12 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               const detailHref = `/brands/${encodeURIComponent(stream.stream_key)}`;
               const brandsPreview = (stream.unique_brands || []).slice(0, 5);
               const extraBrandsCount = Math.max(0, (stream.unique_brands || []).length - brandsPreview.length);
+              const hasGovAds = streamHasGovernmentAds(stream);
+              const govBrands = getStreamGovernmentBrands(stream);
+              const govAdsTitle =
+                govBrands.length > 0
+                  ? `Pauta estatal detectada: ${govBrands.join(', ')}`
+                  : 'Pauta estatal / gubernamental detectada';
 
               return (
                 <a
@@ -589,15 +727,30 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-center min-w-[90px]">
-                        <div className="text-[11px] text-gray-400 font-semibold mb-0.5 uppercase">
-                          Anuncios
-                        </div>
-                        <div className="font-extrabold text-2xl text-amber-600 tabular-nums">
+                      <div className="text-center min-w-[100px] flex flex-col items-center">
+                        {hasGovAds ? (
+                          <span
+                            title={govAdsTitle}
+                            className="mb-1 inline-flex items-center px-2 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-extrabold uppercase tracking-wider shadow-2xs whitespace-nowrap"
+                          >
+                            Pauta estatal
+                          </span>
+                        ) : (
+                          <div className="text-[11px] text-gray-400 font-semibold mb-0.5 uppercase">
+                            Anuncios
+                          </div>
+                        )}
+                        <div className="font-extrabold text-2xl text-amber-600 tabular-nums leading-tight">
                           {formatNumber(stream.ads_count)}
                         </div>
                         <div className="text-[10px] text-gray-500 uppercase font-medium">
-                          {stream.ads_count === 1 ? 'Medido' : 'Medidos'}
+                          {hasGovAds
+                            ? stream.ads_count === 1
+                              ? 'Anuncio'
+                              : 'Anuncios'
+                            : stream.ads_count === 1
+                            ? 'Medido'
+                            : 'Medidos'}
                         </div>
                       </div>
 
@@ -639,7 +792,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-gray-100">
+                    <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-gray-100 items-end">
                       <div>
                         <div className="text-[10px] text-gray-400 font-semibold uppercase">
                           Espectadores promedio
@@ -648,7 +801,15 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                           {formatNumber(stream.avg_viewers)}
                         </div>
                       </div>
-                      <div className="text-right">
+                      <div className="text-right flex flex-col items-end">
+                        {hasGovAds && (
+                          <span
+                            title={govAdsTitle}
+                            className="mb-0.5 inline-flex items-center px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-extrabold uppercase tracking-wider shadow-2xs whitespace-nowrap"
+                          >
+                            Pauta estatal
+                          </span>
+                        )}
                         <div className="text-[10px] text-gray-400 font-semibold uppercase">
                           Anuncios medidos
                         </div>
