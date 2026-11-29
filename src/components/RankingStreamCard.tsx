@@ -117,7 +117,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                     className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer border border-blue-200/60"
                   >
                     <span>💬</span>
-                    <span>Mensajes{/*({commentsCount})*/}</span>
+                    <span>{formatNumber(commentsCount)} mensajes</span>
                   </button>
                 )}
 
@@ -168,16 +168,16 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
 
             {/* Chat Users / Viewers Ratio (formerly Mensajes) */}
             <div className="text-center min-w-[85px]">
-              <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Usuarios únicos en el chat / Espectadores promedio o pico">CHATTERS / ESP.</div>
+              <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Usuarios únicos en el chat / Espectadores promedio o pico">ACTIVIDAD EN CHAT</div>
               <div className="font-extrabold text-2xl text-emerald-600">
                 {uniqueRatio > 0 ? `${(uniqueRatio * 100).toFixed(1)}%` : '0%'}
               </div>
               <div className="text-[10px] text-gray-500 font-medium">
-                {formatNumber(uniqueCommentators)} chatters
+                {formatNumber(uniqueCommentators)} espectadores
               </div>
             </div>
 
-            {/* Messages per Chat User Ratio (formerly Usuarios Chat) */}
+            {/* Messages per Chat User Ratio (formerly Usuarios Chat)
             <div className="text-center min-w-[85px]">
               <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Mensajes totales / Usuarios únicos de chat">MENSAJES / ESP.</div>
               <div className="font-extrabold text-2xl text-amber-500">
@@ -187,6 +187,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                 {formatNumber(commentsCount)} mensajes
               </div>
             </div>
+            */}
           </div>
         </div>
 
@@ -254,6 +255,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                   <span className="text-[10px] text-gray-500 font-normal">({formatNumber(uniqueCommentators)} usrs)</span>
                 </div>
 
+                {/*
                 <div
                   className="flex items-center gap-1 bg-amber-50 text-amber-700 px-2 py-0.5 rounded-md text-xs font-semibold border border-amber-200/60"
                   title="Mensajes / Usuarios únicos de chat"
@@ -262,13 +264,14 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                   <span>{messagesPerUser > 0 ? messagesPerUser.toFixed(2) : '0.00'} msgs/usr</span>
                   <span className="text-[10px] text-gray-500 font-normal">({formatNumber(commentsCount)})</span>
                 </div>
+                */}
 
                 {onOpenComments && (
                   <button
                     onClick={() => onOpenComments(stream)}
                     className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-200"
                   >
-                    💬 Mensajes
+                    💬 {formatNumber(commentsCount)} mensajes
                   </button>
                 )}
 

@@ -112,6 +112,19 @@ function loadYouTubeIframeApi(): Promise<any> {
   });
 }
 
+function isIframeCrossOriginLoaded(iframe: HTMLIFrameElement): boolean {
+  try {
+    const cw = iframe.contentWindow;
+    if (!cw) return false;
+    // Reading cw.location.href succeeds only while the iframe is still same-origin (about:blank).
+    // Once https://www.youtube.com/embed/... has committed, reading location.href throws SecurityError.
+    void cw.location.href;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function formatOffsetTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
   const hrs = Math.floor(s / 3600);
@@ -367,11 +380,13 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const isPlayerReadyRef = useRef<boolean>(false);
   const seekTimerRef = useRef<number | null>(null);
   const playVerifyTimerRef = useRef<number | null>(null);
+  const seekVerifyTimerRef = useRef<number | null>(null);
   const captionsListRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const downloadTriggeredRef = useRef<boolean>(false);
   const latestCurrentTimeRef = useRef<number>(0);
   const pendingSeekSecRef = useRef<number | null>(null);
+  const desiredSeekRef = useRef<{ sec: number; retriesLeft: number; expiresAt: number } | null>(null);
   const adsAbortControllerRef = useRef<AbortController | null>(null);
   const onAdsStateChangeRef = useRef(onAdsStateChange);
   onAdsStateChangeRef.current = onAdsStateChange;
@@ -1044,63 +1059,131 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     return () => clearInterval(timer);
   }, [captionStatus, fetchCachedCaptions]);
 
-  const performReadyPlayerSeek = useCallback((targetSec: number, scrollIntoView = false) => {
-    const safeSec = Math.max(0, Number(targetSec) || 0);
-    if (!isPlayerReadyRef.current || !playerInstanceRef.current) {
-      pendingSeekSecRef.current = safeSec;
+  const verifySeekApplied = useCallback(() => {
+    const target = desiredSeekRef.current;
+    if (!target) return;
+    if (Date.now() > target.expiresAt || target.retriesLeft <= 0) {
+      desiredSeekRef.current = null;
       return;
     }
 
-    if (seekTimerRef.current !== null) {
-      window.clearTimeout(seekTimerRef.current);
-      seekTimerRef.current = null;
-    }
-    if (playVerifyTimerRef.current !== null) {
-      window.clearTimeout(playVerifyTimerRef.current);
-      playVerifyTimerRef.current = null;
-    }
+    const p = playerInstanceRef.current;
+    if (!p) return;
+    const isReady = isPlayerReadyRef.current || typeof p.seekTo === 'function';
+    if (!isReady) return;
 
-    seekTimerRef.current = window.setTimeout(() => {
-      seekTimerRef.current = null;
-      const p = playerInstanceRef.current;
-      if (!p || !isPlayerReadyRef.current) {
+    try {
+      const state = typeof p.getPlayerState === 'function' ? Number(p.getPlayerState()) : -1;
+      const actualSec = typeof p.getCurrentTime === 'function' ? Number(p.getCurrentTime()) : NaN;
+
+      // Only verify once playback is active (1 = PLAYING) so we never interrupt mid-buffering seek
+      if (state === 1 && !Number.isNaN(actualSec)) {
+        if (Math.abs(actualSec - target.sec) <= 5) {
+          desiredSeekRef.current = null;
+          return;
+        }
+        target.retriesLeft -= 1;
+        if (typeof p.seekTo === 'function') {
+          p.seekTo(target.sec, true);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const performReadyPlayerSeek = useCallback(
+    (targetSec: number, scrollIntoView = false) => {
+      const safeSec = Math.max(0, Number(targetSec) || 0);
+      desiredSeekRef.current = {
+        sec: safeSec,
+        retriesLeft: 4,
+        expiresAt: Date.now() + 9000,
+      };
+
+      const pNow = playerInstanceRef.current;
+      const canControlNow =
+        Boolean(pNow) && (isPlayerReadyRef.current || typeof pNow?.seekTo === 'function');
+
+      if (!canControlNow) {
         pendingSeekSecRef.current = safeSec;
         return;
       }
-      try {
-        if (typeof p.seekTo === 'function') {
-          p.seekTo(safeSec, true);
-        }
-        if (scrollIntoView) {
-          playerContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        // Give the HTML5 video decoder a brief moment to start seeking before requesting playback
-        playVerifyTimerRef.current = window.setTimeout(() => {
-          playVerifyTimerRef.current = null;
-          const activePlayer = playerInstanceRef.current;
-          if (!activePlayer || !isPlayerReadyRef.current) return;
-          try {
-            const state =
-              typeof activePlayer.getPlayerState === 'function'
-                ? Number(activePlayer.getPlayerState())
-                : -1;
-            // 1 = PLAYING, 3 = BUFFERING; only call playVideo if paused/cued/unstarted
-            if (state !== 1 && state !== 3 && typeof activePlayer.playVideo === 'function') {
-              activePlayer.playVideo();
-            }
-          } catch {
-            // ignore
-          }
-        }, 90);
-      } catch {
-        // ignore
+      if (!isPlayerReadyRef.current) {
+        isPlayerReadyRef.current = true;
       }
-    }, 50);
-  }, []);
+
+      if (seekTimerRef.current !== null) {
+        window.clearTimeout(seekTimerRef.current);
+        seekTimerRef.current = null;
+      }
+      if (playVerifyTimerRef.current !== null) {
+        window.clearTimeout(playVerifyTimerRef.current);
+        playVerifyTimerRef.current = null;
+      }
+      if (seekVerifyTimerRef.current !== null) {
+        window.clearTimeout(seekVerifyTimerRef.current);
+        seekVerifyTimerRef.current = null;
+      }
+
+      seekTimerRef.current = window.setTimeout(() => {
+        seekTimerRef.current = null;
+        const p = playerInstanceRef.current;
+        if (!p || (!isPlayerReadyRef.current && typeof p.seekTo !== 'function')) {
+          pendingSeekSecRef.current = safeSec;
+          return;
+        }
+        try {
+          const initialState =
+            typeof p.getPlayerState === 'function' ? Number(p.getPlayerState()) : -1;
+
+          if (typeof p.seekTo === 'function') {
+            p.seekTo(safeSec, true);
+          }
+          if (scrollIntoView) {
+            playerContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+
+          // Give unstarted/cued YouTube player time to process seekTo before calling playVideo
+          // (calling playVideo too soon on -1/5 frequently resets the start position to 0:00)
+          const playDelayMs = initialState === -1 || initialState === 5 ? 260 : 110;
+          playVerifyTimerRef.current = window.setTimeout(() => {
+            playVerifyTimerRef.current = null;
+            const activePlayer = playerInstanceRef.current;
+            if (!activePlayer) return;
+            try {
+              const state =
+                typeof activePlayer.getPlayerState === 'function'
+                  ? Number(activePlayer.getPlayerState())
+                  : -1;
+              if (state !== 1 && state !== 3 && typeof activePlayer.playVideo === 'function') {
+                activePlayer.playVideo();
+              }
+            } catch {
+              // ignore
+            }
+          }, playDelayMs);
+
+          // Verify after playback starts that YouTube actually landed on safeSec
+          seekVerifyTimerRef.current = window.setTimeout(() => {
+            verifySeekApplied();
+            seekVerifyTimerRef.current = window.setTimeout(() => {
+              seekVerifyTimerRef.current = null;
+              verifySeekApplied();
+            }, 850);
+          }, 550);
+        } catch {
+          // ignore
+        }
+      }, 20);
+    },
+    [verifySeekApplied]
+  );
 
   // Initialize YouTube IFrame API player ONLY when video embed is visible, and track currentTime at 100ms while playing
   useEffect(() => {
     isPlayerReadyRef.current = false;
+    desiredSeekRef.current = null;
     if (seekTimerRef.current !== null) {
       window.clearTimeout(seekTimerRef.current);
       seekTimerRef.current = null;
@@ -1108,6 +1191,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     if (playVerifyTimerRef.current !== null) {
       window.clearTimeout(playVerifyTimerRef.current);
       playVerifyTimerRef.current = null;
+    }
+    if (seekVerifyTimerRef.current !== null) {
+      window.clearTimeout(seekVerifyTimerRef.current);
+      seekVerifyTimerRef.current = null;
     }
 
     if (!isVideoVisible) {
@@ -1130,15 +1217,32 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     let playerAttached = false;
     let fastPollTimer: number | null = null;
     let idlePollTimer: number | null = null;
+    let crossOriginPollTimer: number | null = null;
+
+    // Preload YouTube IFrame API script in parallel with the iframe
+    const ytApiPromise = loadYouTubeIframeApi();
 
     const readPlayerState = () => {
-      if (!isPlayerReadyRef.current) return;
       const p = playerInstanceRef.current;
       if (!p) return;
+      if (!isPlayerReadyRef.current && typeof p.seekTo === 'function') {
+        isPlayerReadyRef.current = true;
+      }
+      if (!isPlayerReadyRef.current) return;
       try {
         if (typeof p.getCurrentTime === 'function') {
           const t = Number(p.getCurrentTime());
           if (!isNaN(t) && t >= 0) {
+            // While an explicit seek is still settling and YouTube temporarily reports 0, keep target highlighted
+            const activeDesired = desiredSeekRef.current;
+            if (
+              activeDesired &&
+              Date.now() <= activeDesired.expiresAt &&
+              t < 2 &&
+              activeDesired.sec > 8
+            ) {
+              return;
+            }
             latestCurrentTimeRef.current = t;
             setCurrentTime(t);
           }
@@ -1179,9 +1283,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     }
     container.innerHTML = '';
 
-    // Create the YouTube embed iframe directly and wait for its document navigation to commit
-    // to https://www.youtube.com BEFORE attaching YT.Player, preventing www-widgetapi.js from
-    // firing postMessage('https://www.youtube.com') while the iframe is still on about:blank (host origin).
+    // Create the YouTube embed iframe directly and wait until its contentWindow is genuinely cross-origin
+    // (https://www.youtube.com) BEFORE attaching YT.Player, preventing www-widgetapi.js from
+    // calling postMessage('https://www.youtube.com') while the iframe is still on about:blank (host origin).
     const iframe = document.createElement('iframe');
     const embedParams = new URLSearchParams({
       rel: '0',
@@ -1191,21 +1295,33 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       playsinline: '1',
       enablejsapi: '1',
       origin: window.location.origin,
+      widget_referrer: window.location.href.slice(0, 256),
     });
     iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${embedParams.toString()}`;
     iframe.className = 'w-full h-full border-0';
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
     iframe.allow =
       'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
     iframe.allowFullscreen = true;
 
-    const attachYtPlayer = () => {
-      if (!isMounted || playerAttached) return;
-      playerAttached = true;
+    const tryAttachYtPlayer = () => {
+      if (!isMounted || playerAttached || !iframe.isConnected) return false;
+      if (!isIframeCrossOriginLoaded(iframe)) return false;
 
-      loadYouTubeIframeApi().then((YT) => {
-        if (!isMounted || !YT?.Player || !iframe.isConnected) return;
+      playerAttached = true;
+      if (crossOriginPollTimer !== null) {
+        window.clearInterval(crossOriginPollTimer);
+        crossOriginPollTimer = null;
+      }
+      iframe.removeEventListener('load', onIframeLoad);
+
+      ytApiPromise.then((YT) => {
+        if (!isMounted || !YT?.Player || !iframe.isConnected || !isIframeCrossOriginLoaded(iframe)) {
+          return;
+        }
 
         playerInstanceRef.current = new YT.Player(iframe, {
+          host: 'https://www.youtube.com',
           events: {
             onReady: () => {
               if (!isMounted) return;
@@ -1217,15 +1333,16 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               if (pendingSeekSecRef.current !== null) {
                 const seekTarget = pendingSeekSecRef.current;
                 pendingSeekSecRef.current = null;
-                performReadyPlayerSeek(seekTarget, true);
+                performReadyPlayerSeek(seekTarget, false);
               }
             },
             onStateChange: (event: any) => {
               if (!isMounted) return;
-              const state = event?.data;
+              const state = Number(event?.data);
               // YT.PlayerState.PLAYING === 1
               if (state === 1) {
                 setIsPlaying(true);
+                verifySeekApplied();
                 readPlayerState();
                 startFastPolling();
               } else {
@@ -1237,15 +1354,38 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           },
         });
       });
+      return true;
     };
 
-    iframe.addEventListener('load', attachYtPlayer, { once: true });
+    const onIframeLoad = () => {
+      if (tryAttachYtPlayer()) return;
+      // If load fired while iframe was still on about:blank, poll briefly until cross-origin YouTube commits
+      if (crossOriginPollTimer === null && isMounted) {
+        let checks = 0;
+        crossOriginPollTimer = window.setInterval(() => {
+          checks += 1;
+          if (tryAttachYtPlayer() || checks >= 60 || !isMounted) {
+            if (crossOriginPollTimer !== null) {
+              window.clearInterval(crossOriginPollTimer);
+              crossOriginPollTimer = null;
+            }
+          }
+        }, 100);
+      }
+    };
+
+    iframe.addEventListener('load', onIframeLoad);
     container.appendChild(iframe);
 
     return () => {
       isMounted = false;
       isPlayerReadyRef.current = false;
-      iframe.removeEventListener('load', attachYtPlayer);
+      desiredSeekRef.current = null;
+      iframe.removeEventListener('load', onIframeLoad);
+      if (crossOriginPollTimer !== null) {
+        window.clearInterval(crossOriginPollTimer);
+        crossOriginPollTimer = null;
+      }
       stopFastPolling();
       if (idlePollTimer !== null) {
         clearInterval(idlePollTimer);
@@ -1259,6 +1399,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         window.clearTimeout(playVerifyTimerRef.current);
         playVerifyTimerRef.current = null;
       }
+      if (seekVerifyTimerRef.current !== null) {
+        window.clearTimeout(seekVerifyTimerRef.current);
+        seekVerifyTimerRef.current = null;
+      }
       if (playerInstanceRef.current && typeof playerInstanceRef.current.destroy === 'function') {
         try {
           playerInstanceRef.current.destroy();
@@ -1271,7 +1415,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         container.innerHTML = '';
       }
     };
-  }, [videoId, isVideoVisible, hideSubtitles, performReadyPlayerSeek]);
+  }, [videoId, isVideoVisible, hideSubtitles, performReadyPlayerSeek, verifySeekApplied]);
 
   // Build YouTube-width rolling caption lines once whenever downloaded cues update
   const captionLines = useMemo(() => buildYouTubeCaptionLines(cues), [cues]);

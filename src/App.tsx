@@ -654,8 +654,8 @@ export default function App({ initialData }: AppProps) {
                     >
                       {/*<option value="engagement">Engagement (general)</option>*/}
                       <option value="viewers">Espectadores actuales</option>
-                      <option value="chat_users_pct">Chatters / Espectadores</option>
-                      <option value="comments_per_viewer">Mensajes / Chatters</option>
+                      <option value="chat_users_pct">Actividad en chat</option>
+                      {/*<option value="comments_per_viewer">Mensajes / Chatters</option>*/}
                     </select>
                   </div>
                 </div>
@@ -802,7 +802,7 @@ export default function App({ initialData }: AppProps) {
                                   className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer border border-blue-200/60"
                                 >
                                   <span>💬</span>
-                                  <span>Mensajes</span>
+                                  <span>{formatNumber(rComments)} mensajes</span>
                                 </button>
                                 <span
                                   className="bg-rose-50 text-rose-600 px-2.5 py-0.5 rounded-full text-xs font-semibold flex items-center gap-1 border border-rose-200/60"
@@ -838,16 +838,17 @@ export default function App({ initialData }: AppProps) {
                                 className="text-xs text-gray-400 font-semibold mb-0.5"
                                 title="Usuarios únicos en el chat / Espectadores promedio o pico"
                               >
-                                CHATTERS / ESP.
+                                ACTIVIDAD EN CHAT
                               </div>
                               <div className="font-extrabold text-xl sm:text-2xl text-emerald-600">
                                 {rUniqueRatio > 0 ? `${(rUniqueRatio * 100).toFixed(1)}%` : '0%'}
                               </div>
                               <div className="text-[10px] text-gray-500 font-medium">
-                                {formatNumber(rUniqueUsers)} chatters
+                                {formatNumber(rUniqueUsers)} espectadores
                               </div>
                             </div>
 
+                            {/*
                             <div className="text-center min-w-[85px]">
                               <div
                                 className="text-xs text-gray-400 font-semibold mb-0.5"
@@ -862,6 +863,7 @@ export default function App({ initialData }: AppProps) {
                                 {formatNumber(rComments)} mensajes
                               </div>
                             </div>
+                            */}
                           </div>
                         </div>
                       );

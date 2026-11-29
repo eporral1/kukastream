@@ -221,8 +221,8 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
               className="bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-xs font-bold text-gray-800 shadow-2xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none cursor-pointer"
             >
               <option value="viewers">Espectador promedio</option>
-              <option value="chat_users">Chatters / Espectadores</option>
-              <option value="comments">Mensajes / Usuario</option>
+              <option value="chat_users">Actividad en chat</option> 
+              {/*<option value="comments">Mensajes / Usuario</option>*/}
             </select>
           </div>
         </div>
@@ -355,19 +355,19 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                         <div className="text-[10px] text-gray-500">PROMEDIO</div>
                       </div>
 
-                      {/* Chatters / Esp. */}
+                      {/* activo en chat */}
                       <div className="text-center min-w-[85px]">
-                        <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Usuarios únicos en el chat / Espectadores">CHATTERS / ESP.</div>
+                        <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Usuarios únicos en el chat / Espectadores">ACTIVIDAD EN CHAT</div>
                         <div className="text-2xl font-black text-emerald-600">
                           {channelChattersRatio > 0 ? `${(channelChattersRatio * 100).toFixed(1)}%` : '0%'}
                         </div>
                         <div className="text-[10px] text-gray-500 font-medium">
-                          {formatNumber(avgUnique)} chatters
+                          {formatNumber(avgUnique)} espectadores
                         </div>
                       </div>
 
                       {/* Mensajes / Usuario */}
-                      <div className="text-center min-w-[85px]">
+                      {/*<div className="text-center min-w-[85px]">
                         <div className="text-xs text-gray-400 font-semibold mb-0.5" title="Mensajes / Usuarios únicos de chat">MENSAJES / ESP.</div>
                         <div className="text-2xl font-black text-amber-500">
                           {channelMsgsPerUser > 0 ? channelMsgsPerUser.toFixed(2) : '0.00'}
@@ -375,7 +375,7 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                         <div className="text-[10px] text-gray-500 font-medium">
                           {formatNumber(avgComments)} mensajes
                         </div>
-                      </div>
+                      </div>*/}
                     </div>
                   </div>
 
