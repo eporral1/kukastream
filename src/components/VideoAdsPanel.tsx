@@ -693,20 +693,58 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
             const hasAudienceViewers =
               audience?.viewers !== null && audience?.viewers !== undefined;
 
+            const canSeekCard = Boolean(onSeekToSecond) && !isEditingBrand;
+
             return (
               <div
                 key={ad.id}
+                role={canSeekCard ? 'button' : undefined}
+                tabIndex={canSeekCard ? 0 : undefined}
+                title={
+                  canSeekCard
+                    ? `Reproducir desde ${formatOffsetTime(ad.start_sec)} (${ad.brand})`
+                    : undefined
+                }
+                aria-label={
+                  canSeekCard
+                    ? `Reproducir ${ad.brand} desde ${formatOffsetTime(ad.start_sec)}`
+                    : undefined
+                }
+                onClick={
+                  canSeekCard
+                    ? (e) => {
+                        const target = e.target as HTMLElement | null;
+                        if (target?.closest('button, a, input, textarea')) return;
+                        onSeekToSecond?.(ad.start_sec);
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  canSeekCard
+                    ? (e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSeekToSecond?.(ad.start_sec);
+                        }
+                      }
+                    : undefined
+                }
                 className={
                   isDark
-                    ? `px-3.5 py-3 transition-colors ${
+                    ? `group/adcard px-3.5 py-3 transition-colors ${
+                        canSeekCard ? 'cursor-pointer ' : ''
+                      }${
                         isActive
-                          ? 'bg-amber-500/15 border-l-2 border-amber-400'
+                          ? 'bg-amber-500/15 border-l-2 border-amber-400 hover:bg-amber-500/20'
                           : 'hover:bg-gray-900/70'
                       }`
-                    : `p-3.5 sm:px-4 sm:py-3.5 rounded-xl border transition-colors ${
+                    : `group/adcard p-3.5 sm:px-4 sm:py-3.5 rounded-xl border transition-colors ${
+                        canSeekCard ? 'cursor-pointer ' : ''
+                      }${
                         isActive
-                          ? 'bg-amber-50 border-amber-300'
-                          : 'bg-white border-gray-200 hover:border-gray-300'
+                          ? 'bg-amber-50 border-amber-300 hover:bg-amber-100/70'
+                          : 'bg-white border-gray-200 hover:bg-amber-50/40 hover:border-amber-300'
                       }`
                 }
               >
@@ -714,14 +752,17 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                   {/* Left column: metadata, controls & truncated caption excerpt */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                      {/* Timestamp button (with optional per-row -10s / -1s / +1s / +10s adjustment) or YouTube link */}
+                      {/* Timestamp badge (whole card seeks on click) with optional per-row -10s / -1s / +1s / +10s adjustment, or external YouTube link */}
                       {onSeekToSecond ? (
                         <div className="inline-flex items-center gap-1 shrink-0">
                           {onAdjustAdTimestamp && (
                             <>
                               <button
                                 type="button"
-                                onClick={() => onAdjustAdTimestamp(ad.id, -10)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAdjustAdTimestamp(ad.id, -10);
+                                }}
                                 className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
                                   isDark
                                     ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
@@ -733,7 +774,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onAdjustAdTimestamp(ad.id, -1)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAdjustAdTimestamp(ad.id, -1);
+                                }}
                                 className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
                                   isDark
                                     ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
@@ -745,26 +789,26 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                               </button>
                             </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => onSeekToSecond(ad.start_sec)}
-                            className={`inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded cursor-pointer transition-colors tabular-nums whitespace-nowrap ${
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded transition-colors tabular-nums whitespace-nowrap ${
                               isActive
                                 ? 'bg-amber-500 text-gray-950'
                                 : isDark
-                                ? 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/30'
-                                : 'bg-amber-100 hover:bg-amber-200 text-black border border-amber-300'
+                                ? 'bg-amber-500/20 group-hover/adcard:bg-amber-500/35 text-amber-200 border border-amber-400/30'
+                                : 'bg-amber-100 group-hover/adcard:bg-amber-200 text-black border border-amber-300'
                             }`}
-                            title={`Ir al segundo ${formatOffsetTime(ad.start_sec)} en el video`}
                           >
                             <Play className="w-2.5 h-2.5 fill-current" />
                             <span>{formatOffsetTime(ad.start_sec)}</span>
-                          </button>
+                          </span>
                           {onAdjustAdTimestamp && (
                             <>
                               <button
                                 type="button"
-                                onClick={() => onAdjustAdTimestamp(ad.id, 1)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAdjustAdTimestamp(ad.id, 1);
+                                }}
                                 className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
                                   isDark
                                     ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
@@ -776,7 +820,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onAdjustAdTimestamp(ad.id, 10)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAdjustAdTimestamp(ad.id, 10);
+                                }}
                                 className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
                                   isDark
                                     ? 'bg-gray-900 hover:bg-gray-800 text-gray-300 border-gray-700'
@@ -805,7 +852,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
                       {/* Brand Name (inline editable when onRenameAdBrand is provided) */}
                       {isEditingBrand && onRenameAdBrand ? (
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="text"
                             value={editingBrandValue}
@@ -856,7 +903,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                       ) : onRenameAdBrand ? (
                         <button
                           type="button"
-                          onClick={() => startEditingBrand(ad)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startEditingBrand(ad);
+                          }}
                           className={`group/brand inline-flex items-center gap-1.5 text-sm font-bold text-left rounded px-1 -mx-1 transition-colors cursor-pointer ${
                             isDark
                               ? 'text-white hover:bg-white/10'
@@ -925,6 +975,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
                           {onAdjustAdClockOffset && (
                             <div
+                              onClick={(e) => e.stopPropagation()}
                               className={`inline-flex items-center rounded border overflow-hidden font-mono text-[10px] ${
                                 isDark
                                   ? 'bg-black/50 border-white/10'
@@ -1067,7 +1118,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
                       {onDeleteSingleAd && (
                         confirmDeleteAdId === ad.id ? (
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => {
@@ -1096,7 +1147,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteAdId(ad.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteAdId(ad.id);
+                            }}
                             className={`inline-flex items-center justify-center p-1.5 rounded border transition-colors cursor-pointer ${
                               isDark
                                 ? 'bg-gray-900 text-gray-400 border-gray-700 hover:bg-rose-500/20 hover:text-rose-200 hover:border-rose-400/40'
