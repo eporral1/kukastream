@@ -1,6 +1,6 @@
 export const CHANNEL_ADMIN_TOKEN = '31415927';
 
-const CHANNEL_ADMIN_SESSION_KEY = 'kukastream_channel_admin_token';
+const CHANNEL_ADMIN_SESSION_KEY = 'streamingargy_channel_admin_token';
 
 /**
  * Checks whether the channel admin token is present in the current URL query string

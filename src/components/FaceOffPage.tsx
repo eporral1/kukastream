@@ -92,7 +92,7 @@ export const FaceOffPage: React.FC<FaceOffPageProps> = ({
     try {
       const res = await fetch(`/api/channel?id=${encodeURIComponent(identifier)}`, {
         headers: {
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
       });
       const json = await res.json().catch(() => null);

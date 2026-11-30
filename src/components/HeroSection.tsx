@@ -54,7 +54,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
       {/* Tagline */}
       <p className="text-sm sm:text-base text-gray-700 max-w-3xl mx-auto mb-8 leading-relaxed font-medium">
-        Análisis de de engagement de streamings políticos de Argentina.
+        Análisis de de engagement y publicidad de streamings de Argentina.
       </p>
 
       {/* CTA Buttons */}

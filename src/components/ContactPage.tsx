@@ -63,7 +63,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
         body: JSON.stringify({
           name: trimmedName,

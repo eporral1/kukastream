@@ -113,7 +113,7 @@ export default function App({ initialData }: AppProps) {
     try {
       const res = await fetch(`/api/live?tag=${encodeURIComponent(activeCategory)}`, {
         headers: {
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
       });
       let data: any = null;
@@ -168,7 +168,7 @@ export default function App({ initialData }: AppProps) {
     try {
       const res = await fetch('/api/channels', {
         headers: {
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
       });
       if (res.ok) {

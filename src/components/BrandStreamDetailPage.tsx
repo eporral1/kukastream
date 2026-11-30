@@ -94,7 +94,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
     setError(null);
     try {
       const res = await fetch(`/api/brands?key=${encodeURIComponent(streamKey)}`, {
-        headers: { 'X-App-Client': 'kukastream-web' },
+        headers: { 'X-App-Client': 'streamingargy' },
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success && data?.stream) {

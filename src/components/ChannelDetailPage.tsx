@@ -184,7 +184,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
         }
         const res = await fetch(`/api/channel?${queryParams.toString()}`, {
           headers: {
-            'X-App-Client': 'kukastream-web',
+            'X-App-Client': 'streamingargy',
           },
         });
         const data = await res.json().catch(() => null);

@@ -96,7 +96,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
         body: JSON.stringify({
           video_id: stream.video_id,
@@ -114,7 +114,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
     if (!isOpen || !stream.video_id) return;
     let cancelled = false;
     fetch(`/api/detect-ads?video_id=${encodeURIComponent(stream.video_id)}&cache_only=1`, {
-      headers: { 'X-App-Client': 'kukastream-web' },
+      headers: { 'X-App-Client': 'streamingargy' },
     })
       .then((r) => r.json())
       .then((data) => {
@@ -150,7 +150,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-App-Client': 'kukastream-web',
+            'X-App-Client': 'streamingargy',
           },
           signal: controller.signal,
           body: JSON.stringify({

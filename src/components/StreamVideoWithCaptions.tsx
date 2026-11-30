@@ -404,7 +404,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             keepalive: true,
             headers: {
               'Content-Type': 'application/json',
-              'X-App-Client': 'kukastream-web',
+              'X-App-Client': 'streamingargy',
             },
             body: JSON.stringify(payload),
           });
@@ -635,7 +635,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         {
           method: 'DELETE',
           headers: {
-            'X-App-Client': 'kukastream-web',
+            'X-App-Client': 'streamingargy',
           },
         }
       ).catch(() => {
@@ -675,7 +675,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         }
 
         const res = await fetch(`/api/video-captions?${params.toString()}`, {
-          headers: { 'X-App-Client': 'kukastream-web' },
+          headers: { 'X-App-Client': 'streamingargy' },
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data) {
@@ -721,7 +721,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
         body: JSON.stringify({
           video_id: videoId,
@@ -758,7 +758,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-App-Client': 'kukastream-web',
+          'X-App-Client': 'streamingargy',
         },
         body: JSON.stringify({
           video_id: videoId,
@@ -785,7 +785,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-App-Client': 'kukastream-web',
+            'X-App-Client': 'streamingargy',
           },
           signal: controller.signal,
           body: JSON.stringify({
@@ -858,7 +858,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     try {
       const res = await fetch(`/api/detect-ads?video_id=${encodeURIComponent(videoId)}`, {
         method: 'DELETE',
-        headers: { 'X-App-Client': 'kukastream-web' },
+        headers: { 'X-App-Client': 'streamingargy' },
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
@@ -972,7 +972,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       scheduleMountProbe(
         () =>
           fetch(`/api/detect-ads?video_id=${encodeURIComponent(videoId)}&cache_only=1`, {
-            headers: { 'X-App-Client': 'kukastream-web' },
+            headers: { 'X-App-Client': 'streamingargy' },
           })
             .then((r) => r.json())
             .then((data) => {

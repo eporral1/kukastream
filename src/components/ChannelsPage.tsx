@@ -46,7 +46,7 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
         const url = queryString ? `/api/channels?${queryString}` : '/api/channels';
         const res = await fetch(url, {
           headers: {
-            'X-App-Client': 'kukastream-web',
+            'X-App-Client': 'streamingargy',
           },
         });
         if (res.ok) {

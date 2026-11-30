@@ -660,7 +660,7 @@ app.get('/api/live', async (req: Request, res: Response) => {
   const isDirectBrowserNav = secFetchMode === 'navigate' || (secFetchSite === 'none' && !appClientHeader);
   const isCrossSite = secFetchSite === 'cross-site';
 
-  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'kukastream-web') {
+  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'streamingargy') {
     res.status(403).json({
       success: false,
       error: 'Acceso denegado. Este endpoint solo puede ser invocado desde la aplicación oficial.',
@@ -856,7 +856,7 @@ app.get('/api/channels', async (req: Request, res: Response) => {
   const isDirectBrowserNav = secFetchMode === 'navigate' || (secFetchSite === 'none' && !appClientHeader);
   const isCrossSite = secFetchSite === 'cross-site';
 
-  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'kukastream-web') {
+  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'streamingargy') {
     res.status(403).json({
       success: false,
       error: 'Acceso denegado. Este endpoint solo puede ser invocado desde la aplicación oficial.',
@@ -1564,7 +1564,7 @@ const channelHandler = async (req: Request, res: Response) => {
   const isDirectBrowserNav = secFetchMode === 'navigate' || (secFetchSite === 'none' && !appClientHeader);
   const isCrossSite = secFetchSite === 'cross-site';
 
-  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'kukastream-web') {
+  if (isDirectBrowserNav || isCrossSite || appClientHeader !== 'streamingargy') {
     res.status(403).json({
       success: false,
       error: 'Acceso denegado. Este endpoint solo puede ser invocado desde la aplicación oficial.',

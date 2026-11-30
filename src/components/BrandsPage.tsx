@@ -3,14 +3,14 @@ import {
   Search,
   RefreshCw,
   ArrowRight,
+  ChevronLeft,
   ChevronRight,
   Megaphone,
   AlertCircle,
   Play,
-  Clock,
   Users,
-  Tag,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { DetectedAdItem } from './VideoAdsPanel';
 import { formatNumber } from '../data/mockData';
 import { formatArgentinaDateTime } from '../utils/dateFilter';
@@ -18,8 +18,6 @@ import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import brandsHeroSamplesData from '../data/brandsHeroSamples.json';
-
-const HERO_AGENCY_IMG = '/assets/images/brands_agency_studio_hero.jpg';
 
 function formatOffsetTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -30,19 +28,6 @@ function formatOffsetTime(seconds: number): string {
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function getHeroAdTypeStyle(adType: DetectedAdItem['ad_type'] | string): string {
-  switch (adType) {
-    case 'Spot / Tanda':
-      return 'bg-purple-100 text-purple-800 border-purple-200';
-    case 'Auspicio':
-      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-    case 'Mención / Chivo':
-      return 'bg-sky-100 text-sky-800 border-sky-200';
-    default:
-      return 'bg-amber-100 text-amber-800 border-amber-200';
-  }
 }
 
 interface PrecalculatedHeroAdSample {
@@ -148,25 +133,49 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBrand, setSelectedBrand] = useState<string>('all');
   const [sortBy, setSortBy] = useState<BrandsSortOption>('viewers');
-  const [heroImgFailed, setHeroImgFailed] = useState<boolean>(false);
 
-  // Random precalculated emission measurement picked synchronously on load for instant Hero preview
-  const [heroSample] = useState<PrecalculatedHeroSample | null>(() => {
+  // Precalculated emission measurements pool from JSON for rotating Hero preview
+  const heroSamplesPool = useMemo<PrecalculatedHeroSample[]>(() => {
     const samples = (brandsHeroSamplesData as PrecalculatedHeroSample[]).filter(
       (s) => s && Array.isArray(s.ads) && s.ads.length > 0 && !isStreamTitleBlocked(s.video_title)
     );
-    if (samples.length === 0) return null;
     const withThree = samples.filter((s) => s.ads.length >= 3);
-    const pool = withThree.length > 0 ? withThree : samples;
-    return pool[Math.floor(Math.random() * pool.length)];
-  });
+    return withThree.length > 0 ? withThree : samples;
+  }, []);
+
+  const [heroSampleIndex, setHeroSampleIndex] = useState<number>(() =>
+    heroSamplesPool.length > 0 ? Math.floor(Math.random() * heroSamplesPool.length) : 0
+  );
+  const [isHeroPaused, setIsHeroPaused] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (heroSamplesPool.length <= 1 || isHeroPaused) return;
+    const timer = window.setInterval(() => {
+      setHeroSampleIndex((prev) => (prev + 1) % heroSamplesPool.length);
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [heroSamplesPool.length, isHeroPaused]);
+
+  const heroSample = heroSamplesPool.length > 0
+    ? heroSamplesPool[heroSampleIndex % heroSamplesPool.length]
+    : null;
+
+  const handlePrevHeroSample = useCallback(() => {
+    if (heroSamplesPool.length <= 1) return;
+    setHeroSampleIndex((prev) => (prev - 1 + heroSamplesPool.length) % heroSamplesPool.length);
+  }, [heroSamplesPool.length]);
+
+  const handleNextHeroSample = useCallback(() => {
+    if (heroSamplesPool.length <= 1) return;
+    setHeroSampleIndex((prev) => (prev + 1) % heroSamplesPool.length);
+  }, [heroSamplesPool.length]);
 
   const fetchMeasuredStreams = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       const res = await fetch('/api/brands', {
-        headers: { 'X-App-Client': 'kukastream-web' },
+        headers: { 'X-App-Client': 'streamingargy' },
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
@@ -250,17 +259,17 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
   };
 
   return (
-    <div className="space-y-14 pb-12">
+    <div className="space-y-16 lg:space-y-20 pb-16 pt-4">
       {/* 1. Editorial B2B Hero (2-column split + 4-column live KPI strip) */}
-      <section className="space-y-6 pt-2">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+      <section className="space-y-10 pt-2">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
           {/* Left Copy Column */}
-          <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
-            <div className="space-y-3">
+          <div className="lg:col-span-6 flex flex-col justify-center space-y-7">
+            <div className="space-y-4">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">
                 Auditoría de pauta para agencias y marcas
               </p>
-              <h1 className="text-3xl sm:text-4xl font-black text-slate-950 tracking-tight leading-[1.06] text-balance">
+              <h1 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-black text-slate-950 tracking-tight leading-[1.08] text-balance">
                  El PNT salió al aire. ¿Cuántos estaban mirando?
               </h1>
               <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
@@ -268,7 +277,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
               <button
                 onClick={() => {
                   trackEvent('brands_hero_cta_contact');
@@ -276,7 +285,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                 }}
                 className="inline-flex items-center gap-2 px-5 py-3 bg-slate-950 hover:bg-blue-700 text-white text-sm font-bold rounded-xl shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <span>Solicitar demo para agencias</span>
+                <span>Solicitar reporte</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -426,152 +435,173 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
           </div>
           */}
 
-          {/* Mini versión de una medición de una emisión con 3 anuncios detectados (precalculada y elegida al azar on load) */}
+          {/* Mini versión simplificada rotativa de mediciones del JSON (solo timestamp, marca y espectadores) */}
           <div className="lg:col-span-6 flex flex-col justify-center">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+            <div
+              className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col"
+              onMouseEnter={() => setIsHeroPaused(true)}
+              onMouseLeave={() => setIsHeroPaused(false)}
+              onFocus={() => setIsHeroPaused(true)}
+              onBlur={() => setIsHeroPaused(false)}
+            >
               {!heroSample ? (
-                <div className="p-6 text-center text-xs text-slate-500">
+                <div className="p-8 text-center text-xs text-slate-500">
                   No hay emisiones auditadas disponibles.
                 </div>
               ) : (
                 <>
-                  {/* Emission Mini Header */}
-                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
-                    <a
-                      href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        trackEvent('open_brand_stream_detail', {
-                          stream_key: heroSample.stream_key,
-                          channel: heroSample.channel,
-                          ads_count: heroSample.total_ads,
-                          source: 'hero_random_measurement_header',
-                        });
-                        onNavigateBrandStream(heroSample.stream_key);
-                      }}
-                      className="flex items-center gap-2.5 min-w-0 flex-1 group cursor-pointer"
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={heroSample.stream_key}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <img
-                        src={heroSample.thumb}
-                        alt={heroSample.channel_name}
-                        className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${heroSample.video_id}/hqdefault.jpg`;
-                        }}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                          <span className="truncate">{heroSample.channel_name}</span>
-                          <span className="text-slate-300">·</span>
-                          <span className="inline-flex items-center gap-1 text-amber-700 shrink-0">
-                            <Megaphone className="w-3 h-3 text-amber-600" />
-                            <span>
-                              {formatNumber(heroSample.total_ads)} anuncios detectados
-                            </span>
-                          </span>
-                        </div>
-                        <p className="text-xs sm:text-sm font-extrabold text-slate-950 group-hover:text-blue-600 transition-colors truncate">
-                          {heroSample.video_title}
-                        </p>
+                      {/* Emission Mini Header */}
+                      <div className="px-5 py-4 sm:px-6 sm:py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-4">
+                        <a
+                          href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            trackEvent('open_brand_stream_detail', {
+                              stream_key: heroSample.stream_key,
+                              channel: heroSample.channel,
+                              ads_count: heroSample.total_ads,
+                              source: 'hero_random_measurement_header',
+                            });
+                            onNavigateBrandStream(heroSample.stream_key);
+                          }}
+                          className="flex items-center gap-3 min-w-0 flex-1 group cursor-pointer"
+                        >
+                          <img
+                            src={heroSample.thumb}
+                            alt={heroSample.channel_name}
+                            className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${heroSample.video_id}/hqdefault.jpg`;
+                            }}
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2 text-xs text-slate-600">
+                              <span className="font-bold text-slate-800 truncate">
+                                {heroSample.channel_name}
+                              </span>
+                              <span className="text-slate-300" aria-hidden="true">·</span>
+                              <span className="text-amber-700 font-semibold shrink-0 tabular-nums">
+                                {formatNumber(heroSample.total_ads)} anuncios
+                              </span>
+                            </div>
+                            <p className="text-xs sm:text-sm font-bold text-slate-950 group-hover:text-blue-600 transition-colors truncate">
+                              {heroSample.video_title}
+                            </p>
+                          </div>
+                        </a>
+
+                        <a
+                          href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            trackEvent('open_brand_stream_detail', {
+                              stream_key: heroSample.stream_key,
+                              channel: heroSample.channel,
+                              ads_count: heroSample.total_ads,
+                              source: 'hero_random_measurement_cta',
+                            });
+                            onNavigateBrandStream(heroSample.stream_key);
+                          }}
+                          className="text-xs font-bold text-blue-600 hover:text-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Ver medición →
+                        </a>
                       </div>
-                    </a>
 
-                    <a
-                      href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        trackEvent('open_brand_stream_detail', {
-                          stream_key: heroSample.stream_key,
-                          channel: heroSample.channel,
-                          ads_count: heroSample.total_ads,
-                          source: 'hero_random_measurement_cta',
-                        });
-                        onNavigateBrandStream(heroSample.stream_key);
-                      }}
-                      className="text-[11px] font-bold text-blue-600 hover:text-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Ver medición →
-                    </a>
-                  </div>
-
-                  {/* 3 Detected Ads Preview Rows */}
-                  <div className="p-3 sm:p-3.5 space-y-2 bg-white">
-                    {heroSample.ads.slice(0, 3).map((ad) => (
-                      <a
-                        key={ad.id}
-                        href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          trackEvent('open_brand_stream_detail', {
-                            stream_key: heroSample.stream_key,
-                            channel: heroSample.channel,
-                            brand: ad.brand,
-                            source: 'hero_random_measurement_ad',
-                          });
-                          onNavigateBrandStream(heroSample.stream_key);
-                        }}
-                        className="block p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl border border-gray-200 hover:border-blue-300 hover:bg-slate-50/60 transition-colors cursor-pointer group"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          {/* Left: Timestamp, Brand, Type, Clock & Excerpt */}
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                              <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 group-hover:bg-amber-200 text-black border border-amber-300 tabular-nums whitespace-nowrap">
-                                <Play className="w-2.5 h-2.5 fill-current" />
+                      {/* 3 Detected Ads Preview Rows: ONLY Timestamp, Brand & Viewers */}
+                      <div className="divide-y divide-slate-100 bg-white">
+                        {heroSample.ads.slice(0, 3).map((ad) => (
+                          <a
+                            key={ad.id}
+                            href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              trackEvent('open_brand_stream_detail', {
+                                stream_key: heroSample.stream_key,
+                                channel: heroSample.channel,
+                                brand: ad.brand,
+                                source: 'hero_random_measurement_ad',
+                              });
+                              onNavigateBrandStream(heroSample.stream_key);
+                            }}
+                            className="px-5 py-4 sm:px-6 sm:py-4.5 flex items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 group-hover:bg-amber-200 text-slate-950 border border-amber-300/80 tabular-nums whitespace-nowrap shrink-0 transition-colors">
+                                <Play className="w-3 h-3 fill-current" />
                                 <span>{formatOffsetTime(ad.start_sec)}</span>
                               </span>
 
-                              <span className="text-xs sm:text-sm font-bold text-black truncate">
+                              <span className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
                                 {ad.brand}
                               </span>
-
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${getHeroAdTypeStyle(
-                                  ad.ad_type
-                                )}`}
-                              >
-                                {ad.ad_type}
-                              </span>
-
-                              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-neutral-600">
-                                <Tag className="w-2.5 h-2.5 opacity-70" />
-                                <span>{ad.category}</span>
-                              </span>
-
-                              {ad.clock_time_label && (
-                                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-neutral-700 tabular-nums">
-                                  <Clock className="w-2.5 h-2.5 opacity-70" />
-                                  <span>{ad.clock_time_label}</span>
-                                </span>
-                              )}
                             </div>
 
-                            <p
-                              title={ad.excerpt}
-                              className="text-xs text-neutral-600 italic truncate max-w-full"
-                            >
-                              “{ad.excerpt}”
-                            </p>
-                          </div>
-
-                          {/* Right: Viewers at exact moment */}
-                          <div className="shrink-0 pl-3 border-l border-gray-200">
-                            <div className="flex flex-col items-end rounded-lg px-2.5 py-1 bg-blue-50/70 border border-blue-200/80">
-                              <div className="inline-flex items-center gap-1">
-                                <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                <span className="text-base sm:text-lg font-black text-blue-700 tabular-nums leading-none tracking-tight">
-                                  {formatNumber(ad.viewers)}
-                                </span>
-                              </div>
-                              <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 mt-0.5 leading-none">
+                            <div className="shrink-0 flex items-center gap-2 text-right">
+                              <Users className="w-4 h-4 text-blue-600 shrink-0" />
+                              <span className="text-lg sm:text-xl font-black text-blue-700 tabular-nums tracking-tight">
+                                {formatNumber(ad.viewers)}
+                              </span>
+                              <span className="hidden sm:inline text-xs font-medium text-slate-500">
                                 espectadores
                               </span>
                             </div>
-                          </div>
-                        </div>
-                      </a>
-                    ))}
-                  </div>
+                          </a>
+                        ))}
+                      </div>
+                    </motion.div>
+                  </AnimatePresence>
+
+                  {/* Subtle sample switcher footer */}
+                  {heroSamplesPool.length > 1 && (
+                    <div className="px-5 py-2.5 sm:px-6 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-1.5" aria-label="Mediciones de ejemplo">
+                        {heroSamplesPool.map((sample, idx) => {
+                          const isActive = idx === heroSampleIndex % heroSamplesPool.length;
+                          return (
+                            <button
+                              key={sample.stream_key}
+                              type="button"
+                              onClick={() => setHeroSampleIndex(idx)}
+                              aria-label={`Ver medición de ${sample.channel_name}`}
+                              className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                                isActive
+                                  ? 'w-5 bg-slate-800'
+                                  : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={handlePrevHeroSample}
+                          aria-label="Medición anterior"
+                          className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleNextHeroSample}
+                          aria-label="Siguiente medición"
+                          className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -581,48 +611,48 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
         {/* Full-Width 4-Column Live KPI Strip */}
         <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
           <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-            <div className="p-5 sm:p-6">
+            <div className="p-6 sm:p-7">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Emisiones auditadas
               </div>
-              <div className="mt-1.5 text-2xl sm:text-3xl font-black text-slate-950 tabular-nums">
+              <div className="mt-2 text-2xl sm:text-3xl font-black text-slate-950 tabular-nums">
                 {isLoading && summary.total_streams === 0 ? '—' : formatNumber(summary.total_streams)}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">Programas con pauta medida</div>
+              <div className="text-xs text-slate-500 mt-1">Programas con pauta medida</div>
             </div>
 
-            <div className="p-5 sm:p-6">
+            <div className="p-6 sm:p-7">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Anuncios detectados
               </div>
-              <div className="mt-1.5 text-2xl sm:text-3xl font-black text-amber-600 tabular-nums">
+              <div className="mt-2 text-2xl sm:text-3xl font-black text-amber-600 tabular-nums">
                 {isLoading && summary.total_ads === 0 ? '—' : formatNumber(summary.total_ads)}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">PNT y menciones con timestamp</div>
+              <div className="text-xs text-slate-500 mt-1">PNT y menciones con timestamp</div>
             </div>
 
-            <div className="p-5 sm:p-6">
+            <div className="p-6 sm:p-7">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Marcas identificadas
               </div>
-              <div className="mt-1.5 text-2xl sm:text-3xl font-black text-slate-950 tabular-nums">
+              <div className="mt-2 text-2xl sm:text-3xl font-black text-slate-950 tabular-nums">
                 {isLoading && summary.unique_brands_count === 0
                   ? '—'
                   : formatNumber(summary.unique_brands_count)}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">Anunciantes activos relevados</div>
+              <div className="text-xs text-slate-500 mt-1">Anunciantes activos relevados</div>
             </div>
 
-            <div className="p-5 sm:p-6">
+            <div className="p-6 sm:p-7">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Audiencia promedio
               </div>
-              <div className="mt-1.5 text-2xl sm:text-3xl font-black text-blue-600 tabular-nums">
+              <div className="mt-2 text-2xl sm:text-3xl font-black text-blue-600 tabular-nums">
                 {isLoading && summary.avg_viewers_across_streams === 0
                   ? '—'
                   : formatNumber(summary.avg_viewers_across_streams)}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">Espectadores por emisión medida</div>
+              <div className="text-xs text-slate-500 mt-1">Espectadores por emisión medida</div>
             </div>
           </div>
         </div>
@@ -713,9 +743,9 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
       */}
 
       {/* 3. Measured Emissions List (Stream cards with ONLY Avg Viewers & Ads Count) */}
-      <section id="emisiones-auditadas" className="space-y-5 scroll-mt-20">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-4">
-          <div className="space-y-1">
+      <section id="emisiones-auditadas" className="space-y-7 scroll-mt-20">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-slate-200 pb-5">
+          <div className="space-y-1.5">
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">
               Muestra en vivo de auditorías
             </p>
@@ -735,7 +765,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
         </div>
 
         {/* Search, Brand Filter & Sort Controls */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -845,7 +875,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             )}
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {filteredStreams.map((stream, index) => {
               let badgeStyle = 'bg-gray-100 text-gray-600';
               if (index === 0) badgeStyle = 'bg-amber-400 text-amber-950 ring-2 ring-amber-300 shadow-xs';
@@ -875,7 +905,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                     });
                     onNavigateBrandStream(stream.stream_key);
                   }}
-                  className="block group bg-white rounded-xl p-4 sm:p-5 border border-gray-200/80 shadow-xs hover:border-blue-300 hover:shadow-md transition-all cursor-pointer"
+                  className="block group bg-white rounded-xl p-5 sm:p-6 border border-gray-200/80 shadow-xs hover:border-blue-300 hover:shadow-md transition-all cursor-pointer"
                 >
                   {/* Desktop Stream Card Layout (matches /streams, ONLY avg viewers + ads count) */}
                   <div className="hidden sm:flex items-center justify-between gap-4">

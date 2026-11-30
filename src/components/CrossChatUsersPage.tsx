@@ -89,8 +89,7 @@ function buildFallbackUsers(): {
       all_caps_count: 460,
       sample_comments: [
         'VIVA LA LIBERTAD CARAJO!! NADIE LA VE!!',
-        'VIVA LA LIBERTAD CARAJO!! NADIE LA VE!!',
-        'LLOREN KUKAS LLOREN QUE SE TERMINO EL CURRO',
+        'VIVA LA LIBERTAD CARAJO!! NADIE LA VE!!'
       ],
       channels: [
         {

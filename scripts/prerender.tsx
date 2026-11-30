@@ -134,11 +134,11 @@ async function fetchPrerenderData(): Promise<InitialPrerenderData> {
     const timeout = setTimeout(() => controller.abort(), 30000);
     const [liveRes, chRes] = await Promise.all([
       fetch('http://localhost:3000/api/live?tag=all', {
-        headers: { 'X-App-Client': 'kukastream-web' },
+        headers: { 'X-App-Client': 'streamingargy' },
         signal: controller.signal,
       }),
       fetch('http://localhost:3000/api/channels', {
-        headers: { 'X-App-Client': 'kukastream-web' },
+        headers: { 'X-App-Client': 'streamingargy' },
         signal: controller.signal,
       }),
     ]);

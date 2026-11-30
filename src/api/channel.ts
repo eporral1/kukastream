@@ -408,7 +408,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isDirectBrowserNav = secFetchMode === 'navigate' || (secFetchSite === 'none' && !appClientHeader);
   const isCrossSite = secFetchSite === 'cross-site';
 
-  if (!isSearchBot && (isDirectBrowserNav || isCrossSite || appClientHeader !== 'kukastream-web')) {
+  if (!isSearchBot && (isDirectBrowserNav || isCrossSite || appClientHeader !== 'streamingargy')) {
     return res.status(403).json({
       success: false,
       error: 'Acceso denegado. Este endpoint solo puede ser invocado desde la aplicación oficial.',
