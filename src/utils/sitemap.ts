@@ -1,5 +1,7 @@
 import { executeQuery, getPool, getCachedResponse, setCachedResponse } from './serverDb.ts';
 import { SITE_NAME } from '../config/site.ts';
+import { listMeasuredBrandStreams, getBrandStreamDetail } from './serverBrands.ts';
+import { isStreamTitleBlocked, getBlockedTitleSqlClause } from '../config/streamFilters.ts';
 
 export interface SitemapChannelEntry {
   channel: string;
@@ -182,6 +184,7 @@ export async function generateSitemapXml(baseUrl: string): Promise<string> {
     { path: '/', changefreq: 'always', priority: '1.0' },
     { path: '/channels', changefreq: 'hourly', priority: '0.9' },
     { path: '/streams', changefreq: 'hourly', priority: '0.9' },
+    { path: '/brands', changefreq: 'hourly', priority: '0.9' },
     { path: '/superchats', changefreq: 'hourly', priority: '0.8' },
     { path: '/usuarios', changefreq: 'hourly', priority: '0.8' },
     { path: '/face-off', changefreq: 'daily', priority: '0.8' },
@@ -244,15 +247,51 @@ export function escapeHtmlAttrServer(str: string): string {
     .replace(/>/g, '&gt;');
 }
 
+function formatDurationBadge(seconds: number): string {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function buildPrerenderShell(mainHtml: string): string {
+  return `<div class="min-h-screen bg-gray-50 text-gray-900">
+      <header class="bg-white border-b border-gray-200 px-6 py-4">
+        <nav class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4" aria-label="Navegación principal">
+          <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
+          <div class="flex flex-wrap gap-4 text-sm font-medium text-gray-700">
+            <a href="/">Home</a>
+            <a href="/channels">Canales</a>
+            <a href="/streams">Streams</a>
+            <a href="/brands">Brands</a>
+            <a href="/superchats">Superchats</a>
+            <a href="/face-off">Face-Off</a>
+            <a href="/usuarios">Usuarios</a>
+          </div>
+        </nav>
+      </header>
+      <main class="max-w-6xl mx-auto px-4 py-8 space-y-6">
+        ${mainHtml}
+      </main>
+      <footer class="max-w-6xl mx-auto px-4 py-6 border-t border-gray-200 text-center text-xs text-gray-500">
+        <a href="/contacto">${escapeHtmlAttrServer(SITE_NAME)} · Contacto</a>
+      </footer>
+    </div>`;
+}
+
 /**
  * Resuelve título, meta description, canonical URL, JSON-LD y HTML prerenderizado
- * para cualquier ruta (/channels, /channel/:id, etc.) tanto en Express como en Vercel.
+ * para cualquier ruta (/channels, /channel/:id, /streams, /brands, /brands/:key, etc.) tanto en Express como en Vercel.
  */
 export async function resolveRouteSeoMeta(
   pathname: string,
   baseUrl?: string
 ): Promise<RouteSeoData> {
-  const cleanPath = (pathname || '/').split('?')[0];
+  const cleanPath = ((pathname || '/').split('?')[0].replace(/\/+$/, '') || '/');
   const cleanBase = (baseUrl || 'http://localhost:3000').replace(/\/+$/, '');
   const canonicalUrl = `${cleanBase}${cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`}`;
   const p = getPool();
@@ -548,6 +587,480 @@ export async function resolveRouteSeoMeta(
     };
   }
 
+  if (cleanPath === '/streams') {
+    const title = `${SITE_NAME} - Streams`;
+    let streamRows: any[] = [];
+    const cachedStreams = getCachedResponse<{ streams?: any[] }>('api:streams:v5:7bdays:all::engagement');
+    if (cachedStreams?.streams && cachedStreams.streams.length > 0) {
+      streamRows = cachedStreams.streams.slice(0, 25);
+    } else if (p) {
+      try {
+        const res = await executeQuery(
+          `SELECT
+             l.video_id,
+             l.video_title,
+             l.live,
+             COALESCE(l.concurrent_viewers, 0)::int AS concurrent_viewers,
+             COALESCE(l.max_users, l.old_viewers, l.concurrent_viewers, 0)::int AS max_viewers,
+             COALESCE(l.current_likes, l.old_likes, 0)::int AS current_likes,
+             l.start_date,
+             l.scrape_date,
+             c.channel,
+             c.channel_name
+           FROM public.live l
+           JOIN public.channels c ON l.channel_id = c.channel_id
+           WHERE c.active::text IN ('1', 'true')
+             AND c.channel <> '@Radio10am'
+             AND l.scrape_date >= NOW() - INTERVAL '7 days'
+             ${getBlockedTitleSqlClause('l.video_title')}
+           ORDER BY COALESCE(l.max_users, l.old_viewers, l.concurrent_viewers, 0) DESC, l.scrape_date DESC
+           LIMIT 30`
+        );
+        streamRows = (res.rows || []).filter((r: any) => !isStreamTitleBlocked(r.video_title)).slice(0, 25);
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const topSummaryLabels = streamRows
+      .slice(0, 8)
+      .map((s: any) => `${s.channel_name || s.channel}: "${s.video_title || 'Emisión'}"`)
+      .filter(Boolean);
+    const description =
+      topSummaryLabels.length > 0
+        ? `Ranking de emisiones de streaming en Argentina: ${topSummaryLabels.join(' | ')}.`
+        : `Ranking completo de emisiones de streaming en Argentina por espectadores pico, promedio de audiencia, likes y actividad en chat en ${SITE_NAME}.`;
+
+    const listHtml =
+      streamRows.length > 0
+        ? streamRows
+            .map((s: any, idx: number) => {
+              const chHandle = String(s.channel || '').startsWith('@') ? String(s.channel) : `@${s.channel || ''}`;
+              const chName = escapeHtmlAttrServer(s.channel_name || chHandle || 'Canal');
+              const vTitle = escapeHtmlAttrServer(s.video_title || 'Emisión de streaming');
+              const peak = Number(s.max_viewers || s.concurrent_viewers || 0).toLocaleString('es-AR');
+              const likes = Number(s.current_likes || 0).toLocaleString('es-AR');
+              return `<article class="bg-white rounded-xl p-4 border border-gray-100 shadow-xs space-y-1">
+                <div class="text-xs font-semibold text-gray-500">#${idx + 1} · <a href="/channel/${encodeURI(chHandle)}">${chName}</a></div>
+                <h2 class="text-base font-bold text-gray-900">${vTitle}</h2>
+                <div class="text-xs text-gray-600">Pico de espectadores: ${peak} · Likes: ${likes}</div>
+              </article>`;
+            })
+            .join('')
+        : `<p class="text-sm text-gray-600">Ranking histórico y en vivo de las emisiones de streaming más vistas en Argentina.</p>`;
+
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'WebPage',
+      '@id': canonicalUrl,
+      url: canonicalUrl,
+      name: title,
+      description,
+      inLanguage: 'es-AR',
+    };
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">Ranking de Emisiones (Streams)</h1>
+        <p class="text-sm text-gray-600">Top emisiones de canales de streaming de Argentina ordenadas por audiencia, likes, mensajes en chat y superchats.</p>
+      </div>
+      <div class="space-y-3">${listHtml}</div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      jsonLd: `<script id="schema-jsonld" type="application/ld+json">${JSON.stringify(schema)}</script>`,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/brands') {
+    const title = `${SITE_NAME} - Brands`;
+    let summary = {
+      total_streams: 0,
+      total_ads: 0,
+      unique_brands_count: 0,
+      total_ad_seconds: 0,
+      avg_viewers_across_streams: 0,
+      top_brands: [] as string[],
+    };
+    let brandStreams: any[] = [];
+
+    if (p) {
+      try {
+        const res = await listMeasuredBrandStreams();
+        summary = res.summary || summary;
+        brandStreams = (res.streams || []).slice(0, 30);
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const topBrandsText = summary.top_brands.slice(0, 10).join(', ');
+    const description =
+      summary.total_streams > 0
+        ? `Auditoría de pauta publicitaria y PNTs en streaming argentino: ${summary.total_streams} emisiones medidas, ${summary.total_ads} anuncios detectados y ${summary.unique_brands_count} marcas únicas${topBrandsText ? ` (${topBrandsText})` : ''}.`
+        : `StreamData Brands: auditoría automática de PNTs, menciones comerciales, auspicios y audiencia minuto a minuto en canales de streaming de Argentina.`;
+
+    const itemsHtml =
+      brandStreams.length > 0
+        ? brandStreams
+            .map((s: any) => {
+              const streamHref = `/brands/${encodeURIComponent(String(s.stream_key || s.video_id || ''))}`;
+              const chName = escapeHtmlAttrServer(s.channel_name || s.channel || 'Canal');
+              const vTitle = escapeHtmlAttrServer(s.video_title || 'Emisión auditada');
+              const brandsList = Array.isArray(s.unique_brands) ? s.unique_brands.slice(0, 8).join(', ') : '';
+              return `<article class="bg-white rounded-xl p-4 border border-gray-100 shadow-xs space-y-1.5">
+                <div class="text-xs font-semibold text-gray-500">${chName} · ${Number(s.avg_viewers || 0).toLocaleString('es-AR')} espectadores prom. · ${Number(s.ads_count || 0)} anuncios</div>
+                <h2 class="text-base font-bold text-gray-900"><a href="${streamHref}">${vTitle}</a></h2>
+                ${brandsList ? `<p class="text-xs text-gray-600">Marcas detectadas: ${escapeHtmlAttrServer(brandsList)}</p>` : ''}
+              </article>`;
+            })
+            .join('')
+        : `<p class="text-sm text-gray-600">Explorá emisiones auditadas con detección automática de marcas, timestamps exactos y audiencia simultánea.</p>`;
+
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      '@id': canonicalUrl,
+      url: canonicalUrl,
+      name: title,
+      description,
+      inLanguage: 'es-AR',
+    };
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">StreamData Brands — Auditoría de Pauta y PNTs</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(description)}</p>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white rounded-xl p-4 border border-gray-100"><div class="text-xs text-gray-500">Emisiones medidas</div><div class="text-xl font-black text-gray-900">${summary.total_streams}</div></div>
+        <div class="bg-white rounded-xl p-4 border border-gray-100"><div class="text-xs text-gray-500">Anuncios detectados</div><div class="text-xl font-black text-gray-900">${summary.total_ads}</div></div>
+        <div class="bg-white rounded-xl p-4 border border-gray-100"><div class="text-xs text-gray-500">Marcas únicas</div><div class="text-xl font-black text-gray-900">${summary.unique_brands_count}</div></div>
+        <div class="bg-white rounded-xl p-4 border border-gray-100"><div class="text-xs text-gray-500">Audiencia promedio</div><div class="text-xl font-black text-gray-900">${Number(summary.avg_viewers_across_streams || 0).toLocaleString('es-AR')}</div></div>
+      </div>
+      <div class="space-y-3">${itemsHtml}</div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      jsonLd: `<script id="schema-jsonld" type="application/ld+json">${JSON.stringify(schema)}</script>`,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath.startsWith('/brands/')) {
+    let rawKey = cleanPath.slice('/brands/'.length);
+    try {
+      rawKey = decodeURIComponent(rawKey);
+    } catch {
+      // Keep raw
+    }
+    rawKey = rawKey.trim();
+
+    let detail: any = null;
+    if (p && rawKey) {
+      try {
+        detail = await getBrandStreamDetail(rawKey);
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (detail?.stream) {
+      const chName = String(detail.channel?.channel_name || detail.stream.channel_name || 'Canal').trim();
+      const chHandle = String(detail.channel?.channel || detail.stream.channel || '').trim();
+      const vTitle = String(detail.stream.video_title || 'Emisión auditada').trim();
+      const ads = Array.isArray(detail.ads_analysis?.ads) ? detail.ads_analysis.ads : [];
+      const totalAds = Number(detail.ads_analysis?.total_ads ?? ads.length);
+      const avgViewers = Number(detail.stream.avg_viewers || detail.stream.concurrent_viewers || 0);
+      const peakViewers = Number(detail.stream.max_users || avgViewers || 0);
+      const uniqueBrands = Array.isArray(detail.ads_analysis?.unique_brands) ? detail.ads_analysis.unique_brands : [];
+      const ogImage =
+        detail.channel?.thumb && String(detail.channel.thumb).startsWith('http')
+          ? String(detail.channel.thumb)
+          : undefined;
+
+      const title = `${SITE_NAME} - Brands · ${chName}: ${vTitle}`;
+      const description = `Auditoría de ${totalAds} anuncios y PNTs en "${vTitle}" (${chName}) con promedio de ${avgViewers.toLocaleString('es-AR')} espectadores${
+        uniqueBrands.length > 0 ? `. Marcas: ${uniqueBrands.slice(0, 12).join(', ')}` : ''
+      }.`;
+
+      const adsHtml =
+        ads.length > 0
+          ? ads
+              .map((ad: any) => {
+                const ts = formatDurationBadge(Number(ad.start_sec || 0));
+                const brand = escapeHtmlAttrServer(ad.brand || 'Marca');
+                const adType = escapeHtmlAttrServer(ad.ad_type || 'PNT');
+                const category = escapeHtmlAttrServer(ad.category || '');
+                const excerpt = escapeHtmlAttrServer(ad.excerpt || '');
+                return `<article class="bg-white rounded-xl p-4 border border-gray-200 space-y-1">
+                  <div class="text-sm font-bold text-gray-900">[${ts}] ${brand} · ${adType}${category ? ` · ${category}` : ''} (~${Number(ad.duration_sec || 0)}s)</div>
+                  ${excerpt ? `<p class="text-xs text-gray-700 italic">“${excerpt}”</p>` : ''}
+                </article>`;
+              })
+              .join('')
+          : `<p class="text-sm text-gray-600">No se registraron anuncios detectados para esta emisión.</p>`;
+
+      const schema = {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'WebPage',
+            '@id': canonicalUrl,
+            url: canonicalUrl,
+            name: title,
+            description,
+            inLanguage: 'es-AR',
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: SITE_NAME, item: `${cleanBase}/` },
+              { '@type': 'ListItem', position: 2, name: 'Brands', item: `${cleanBase}/brands` },
+              { '@type': 'ListItem', position: 3, name: `${chName}: ${vTitle}`, item: canonicalUrl },
+            ],
+          },
+        ],
+      };
+
+      const chLinkHandle = chHandle.startsWith('@') ? chHandle : `@${chHandle}`;
+      const prerenderBody = buildPrerenderShell(`
+        <div><a href="/brands" class="text-sm font-semibold text-gray-600">← Volver a Brands</a></div>
+        <article class="bg-white rounded-xl p-6 border border-gray-100 space-y-3">
+          <div class="text-sm font-bold text-gray-700">${chHandle ? `<a href="/channel/${encodeURI(chLinkHandle)}">${escapeHtmlAttrServer(chName)}</a>` : escapeHtmlAttrServer(chName)}</div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-900">${escapeHtmlAttrServer(vTitle)}</h1>
+          <div class="text-xs sm:text-sm text-gray-600">Anuncios detectados: ${totalAds} · Marcas únicas: ${uniqueBrands.length} · Espectadores prom.: ${avgViewers.toLocaleString('es-AR')} · Pico: ${peakViewers.toLocaleString('es-AR')}</div>
+        </article>
+        <section class="space-y-3">
+          <h2 class="text-xl font-bold text-gray-900">Anuncios y PNTs detectados (${totalAds})</h2>
+          ${adsHtml}
+        </section>
+      `);
+
+      return {
+        title,
+        description,
+        canonicalUrl,
+        ogImage,
+        jsonLd: `<script id="schema-jsonld" type="application/ld+json">${JSON.stringify(schema)}</script>`,
+        prerenderBody,
+      };
+    }
+
+    const fallbackTitle = `${SITE_NAME} - Brands · Emisión Auditada`;
+    const fallbackDesc = `Detalle de auditoría de anuncios, PNTs, menciones y métricas de audiencia en ${SITE_NAME} Brands.`;
+    return {
+      title: fallbackTitle,
+      description: fallbackDesc,
+      canonicalUrl,
+      prerenderBody: buildPrerenderShell(`
+        <div><a href="/brands" class="text-sm font-semibold text-gray-600">← Volver a Brands</a></div>
+        <h1 class="text-2xl font-extrabold text-gray-900">Auditoría de Emisión — Brands</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(fallbackDesc)}</p>
+      `),
+    };
+  }
+
+  if (cleanPath === '/superchats') {
+    const title = `${SITE_NAME} - Superchats`;
+    let totalArs = 0;
+    let totalCount = 0;
+    let topChannels: any[] = [];
+    let topVideos: any[] = [];
+
+    if (p) {
+      try {
+        const [totalRes, chRes, vidRes] = await Promise.all([
+          executeQuery(`
+            SELECT COALESCE(SUM(amount), 0)::numeric AS total_ars_all, COUNT(id)::int AS total_superchats_count
+            FROM public.superchats
+            WHERE (currency = 'ARS' OR currency ILIKE '%ARS%') AND created_at >= '2026-10-01 00:00:00'
+          `),
+          executeQuery(`
+            SELECT c.channel, c.channel_name, SUM(s.amount)::numeric AS total_ars, COUNT(s.id)::int AS superchats_count
+            FROM public.superchats s
+            JOIN public.live l ON s.video_id = l.video_id
+            JOIN public.channels c ON l.channel_id = c.channel_id
+            WHERE c.active::text IN ('1', 'true')
+              AND COALESCE(c.enable_comments, 1) <> 0
+              AND (s.currency = 'ARS' OR s.currency ILIKE '%ARS%')
+              AND s.created_at >= '2026-10-01 00:00:00'
+              ${getBlockedTitleSqlClause('l.video_title')}
+            GROUP BY c.channel, c.channel_name
+            ORDER BY total_ars DESC
+            LIMIT 15
+          `),
+          executeQuery(`
+            SELECT s.video_id, SUM(s.amount)::numeric AS total_ars, COUNT(s.id)::int AS superchats_count,
+                   COALESCE(MAX(l.video_title), 'Transmisión en vivo') AS video_title,
+                   COALESCE(MAX(c.channel), '') AS channel,
+                   COALESCE(MAX(c.channel_name), 'Canal') AS channel_name
+            FROM public.superchats s
+            LEFT JOIN public.live l ON s.video_id = l.video_id
+            LEFT JOIN public.channels c ON l.channel_id = c.channel_id
+            WHERE c.active::text IN ('1', 'true')
+              AND COALESCE(c.enable_comments, 1) <> 0
+              AND (s.currency = 'ARS' OR s.currency ILIKE '%ARS%')
+              AND s.created_at >= '2026-10-01 00:00:00'
+              ${getBlockedTitleSqlClause('l.video_title')}
+            GROUP BY s.video_id
+            ORDER BY total_ars DESC
+            LIMIT 15
+          `),
+        ]);
+        totalArs = Number((totalRes as any).rows?.[0]?.total_ars_all || 0);
+        totalCount = Number((totalRes as any).rows?.[0]?.total_superchats_count || 0);
+        topChannels = (chRes as any).rows || [];
+        topVideos = ((vidRes as any).rows || []).filter((r: any) => !isStreamTitleBlocked(r.video_title));
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const description =
+      totalCount > 0
+        ? `Ranking de Superchats (ARS) en streaming argentino: $${Math.round(totalArs).toLocaleString('es-AR')} ARS en ${totalCount.toLocaleString('es-AR')} superchats acumulados.`
+        : `Ranking de ingresos por Superchats (ARS) por canal y por emisión en los principales streamings de Argentina.`;
+
+    const channelsHtml = topChannels
+      .map((c: any, idx: number) => {
+        const handle = String(c.channel || '').startsWith('@') ? String(c.channel) : `@${c.channel || ''}`;
+        return `<li class="bg-white rounded-xl p-3.5 border border-gray-100 flex items-center justify-between gap-3">
+          <span class="font-bold text-gray-900">#${idx + 1} <a href="/channel/${encodeURI(handle)}">${escapeHtmlAttrServer(c.channel_name || handle)}</a></span>
+          <span class="text-sm font-semibold text-amber-700">$${Math.round(Number(c.total_ars || 0)).toLocaleString('es-AR')} ARS (${Number(c.superchats_count || 0)} mensajes)</span>
+        </li>`;
+      })
+      .join('');
+
+    const videosHtml = topVideos
+      .map((v: any, idx: number) => {
+        return `<li class="bg-white rounded-xl p-3.5 border border-gray-100 space-y-1">
+          <div class="text-xs text-gray-500">#${idx + 1} · ${escapeHtmlAttrServer(v.channel_name || v.channel || 'Canal')}</div>
+          <div class="font-bold text-gray-900">${escapeHtmlAttrServer(v.video_title || 'Emisión')}</div>
+          <div class="text-xs font-semibold text-amber-700">$${Math.round(Number(v.total_ars || 0)).toLocaleString('es-AR')} ARS (${Number(v.superchats_count || 0)} superchats)</div>
+        </li>`;
+      })
+      .join('');
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">Ranking de Superchats (ARS)</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(description)}</p>
+      </div>
+      ${channelsHtml ? `<section class="space-y-3"><h2 class="text-xl font-bold text-gray-900">Top Canales por Superchats</h2><ol class="space-y-2">${channelsHtml}</ol></section>` : ''}
+      ${videosHtml ? `<section class="space-y-3"><h2 class="text-xl font-bold text-gray-900">Top Emisiones por Superchats</h2><ol class="space-y-2">${videosHtml}</ol></section>` : ''}
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/usuarios' || cleanPath === '/comentaristas' || cleanPath === '/bots') {
+    const title = `${SITE_NAME} - Usuarios y Bots`;
+    const cachedUsers = getCachedResponse<{
+      total_comments?: number;
+      unique_commentators?: number;
+      multi_channel_users_count?: number;
+      suspected_bots_count?: number;
+      cross_channel_commentators?: any[];
+    }>('top-commentators:global:v2:20');
+
+    const totalComments = Number(cachedUsers?.total_comments || 0);
+    const uniqueUsers = Number(cachedUsers?.unique_commentators || 0);
+    const multiChannel = Number(cachedUsers?.multi_channel_users_count || 0);
+    const description =
+      uniqueUsers > 0
+        ? `Análisis de comunidad y bots en el chat en vivo de streamings argentinos: ${uniqueUsers.toLocaleString('es-AR')} usuarios únicos, ${totalComments.toLocaleString('es-AR')} mensajes y ${multiChannel.toLocaleString('es-AR')} comentaristas multicanal.`
+        : `Análisis de comentaristas activos en múltiples canales de streaming de Argentina, detección de actividad coordinada y patrones de bots en el chat en vivo.`;
+
+    const usersHtml = Array.isArray(cachedUsers?.cross_channel_commentators)
+      ? cachedUsers.cross_channel_commentators
+          .slice(0, 15)
+          .map(
+            (u: any) => `<li class="bg-white rounded-xl p-3 border border-gray-100 text-sm">
+              <strong>${escapeHtmlAttrServer(u.author_name || u.author || 'Usuario')}</strong> · ${Number(u.total_comments || 0).toLocaleString('es-AR')} mensajes en ${Number(u.channels_count || 0)} canales
+            </li>`
+          )
+          .join('')
+      : '';
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">Análisis de Usuarios, Comentaristas y Bots</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(description)}</p>
+      </div>
+      ${usersHtml ? `<ul class="space-y-2">${usersHtml}</ul>` : ''}
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/face-off' || cleanPath.startsWith('/face-off/')) {
+    const title = `${SITE_NAME} - Face-Off`;
+    const channels = await getSitemapChannels().catch(() => PRODUCTION_CHANNELS_FALLBACK);
+    const sampleNames = channels.slice(0, 12).map((c) => c.channel_name || c.channel).join(', ');
+    const description = `Comparación cara a cara de audiencia en vivo, suscriptores, likes y métricas históricas entre canales de streaming de Argentina${
+      sampleNames ? ` (${sampleNames})` : ''
+    }.`;
+
+    const channelLinks = channels
+      .slice(0, 25)
+      .map((c) => {
+        const handle = c.channel.startsWith('@') ? c.channel : `@${c.channel}`;
+        return `<a href="/channel/${encodeURI(handle)}" class="inline-block bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-800">${escapeHtmlAttrServer(c.channel_name || handle)}</a>`;
+      })
+      .join(' ');
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">Face-Off — Comparativa de Canales</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(description)}</p>
+      </div>
+      <div class="flex flex-wrap gap-2">${channelLinks}</div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/contacto' || cleanPath === '/contact') {
+    const title = `${SITE_NAME} - Contacto`;
+    const description = `Contactate con el equipo de ${SITE_NAME} para consultas comerciales, auditorías de marcas, reportes de audiencia y métricas de streaming en Argentina.`;
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-3">
+        <h1 class="text-3xl font-extrabold text-gray-900">Contacto — ${escapeHtmlAttrServer(SITE_NAME)}</h1>
+        <p class="text-sm text-gray-700">${escapeHtmlAttrServer(description)}</p>
+      </div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      prerenderBody,
+    };
+  }
+
   return {
     canonicalUrl,
   };
@@ -558,14 +1071,14 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
 
   if (seo.title) {
     const escapedTitle = escapeHtmlAttrServer(seo.title);
-    out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapedTitle}</title>`);
+    out = out.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapedTitle}</title>`);
     out = out.replace(
       /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:title" content="${escapedTitle}" />`
+      () => `<meta property="og:title" content="${escapedTitle}" />`
     );
     out = out.replace(
       /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:title" content="${escapedTitle}" />`
+      () => `<meta name="twitter:title" content="${escapedTitle}" />`
     );
   }
 
@@ -573,15 +1086,15 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
     const escapedDesc = escapeHtmlAttrServer(seo.description);
     out = out.replace(
       /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="description" content="${escapedDesc}" />`
+      () => `<meta name="description" content="${escapedDesc}" />`
     );
     out = out.replace(
       /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:description" content="${escapedDesc}" />`
+      () => `<meta property="og:description" content="${escapedDesc}" />`
     );
     out = out.replace(
       /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:description" content="${escapedDesc}" />`
+      () => `<meta name="twitter:description" content="${escapedDesc}" />`
     );
   }
 
@@ -589,17 +1102,17 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
     const escapedImg = escapeHtmlAttrServer(seo.ogImage);
     out = out.replace(
       /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:image" content="${escapedImg}" />`
+      () => `<meta property="og:image" content="${escapedImg}" />`
     );
     out = out.replace(
       /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:image" content="${escapedImg}" />`
+      () => `<meta name="twitter:image" content="${escapedImg}" />`
     );
     const faviconTag = `<link rel="icon" href="${escapedImg}" />\n    <link rel="shortcut icon" href="${escapedImg}" />`;
     if (/<link\s+rel="icon"/i.test(out)) {
-      out = out.replace(/<link\s+rel="icon"[^>]*\/?>/i, `<link rel="icon" href="${escapedImg}" />`);
+      out = out.replace(/<link\s+rel="icon"[^>]*\/?>/i, () => `<link rel="icon" href="${escapedImg}" />`);
     } else {
-      out = out.replace('</head>', `    ${faviconTag}\n  </head>`);
+      out = out.replace('</head>', () => `    ${faviconTag}\n  </head>`);
     }
   }
 
@@ -609,32 +1122,32 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
     const ogUrlTag = `<meta property="og:url" content="${escapedCanonical}" />`;
 
     if (/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i.test(out)) {
-      out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, canonicalTag);
+      out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, () => canonicalTag);
     } else {
-      out = out.replace('</head>', `    ${canonicalTag}\n  </head>`);
+      out = out.replace('</head>', () => `    ${canonicalTag}\n  </head>`);
     }
 
     if (/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i.test(out)) {
-      out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i, ogUrlTag);
+      out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i, () => ogUrlTag);
     } else {
-      out = out.replace('</head>', `    ${ogUrlTag}\n  </head>`);
+      out = out.replace('</head>', () => `    ${ogUrlTag}\n  </head>`);
     }
   }
 
   // Ensure explicit index, follow robots tag is present
   const robotsTag = `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`;
   if (!/<meta\s+name="robots"/i.test(out)) {
-    out = out.replace('</head>', `    ${robotsTag}\n  </head>`);
+    out = out.replace('</head>', () => `    ${robotsTag}\n  </head>`);
   }
 
   if (seo.jsonLd) {
     if (out.includes('id="schema-jsonld"')) {
       out = out.replace(
         /<script id="schema-jsonld" type="application\/ld\+json">[\s\S]*?<\/script>/i,
-        seo.jsonLd
+        () => seo.jsonLd!
       );
     } else {
-      out = out.replace('</head>', `    ${seo.jsonLd}\n  </head>`);
+      out = out.replace('</head>', () => `    ${seo.jsonLd}\n  </head>`);
     }
   }
 
@@ -644,10 +1157,10 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
     if (out.includes('id="prerender-channel"')) {
       out = out.replace(
         /<script id="prerender-channel" type="application\/json">[\s\S]*?<\/script>/i,
-        channelScript
+        () => channelScript
       );
     } else {
-      out = out.replace('</head>', `    ${channelScript}\n  </head>`);
+      out = out.replace('</head>', () => `    ${channelScript}\n  </head>`);
     }
   }
 
@@ -655,12 +1168,12 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
     if (out.includes('<!--PRERENDER_START-->')) {
       out = out.replace(
         /<div id="root">[\s\S]*?<!--PRERENDER_END--><\/div>/,
-        `<div id="root"><!--PRERENDER_START-->${seo.prerenderBody}<!--PRERENDER_END--></div>`
+        () => `<div id="root"><!--PRERENDER_START-->${seo.prerenderBody}<!--PRERENDER_END--></div>`
       );
     } else {
       out = out.replace(
         /<div id="root"><\/div>/,
-        `<div id="root"><!--PRERENDER_START-->${seo.prerenderBody}<!--PRERENDER_END--></div>`
+        () => `<div id="root"><!--PRERENDER_START-->${seo.prerenderBody}<!--PRERENDER_END--></div>`
       );
     }
   }

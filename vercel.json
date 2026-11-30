@@ -32,6 +32,50 @@
       "destination": "/api/index?__endpoint=status&type=seo&route=channel&id=:id*"
     },
     {
+      "source": "/streams",
+      "destination": "/api/index?__endpoint=status&type=seo&route=streams"
+    },
+    {
+      "source": "/brands",
+      "destination": "/api/index?__endpoint=status&type=seo&route=brands"
+    },
+    {
+      "source": "/brands/:key*",
+      "destination": "/api/index?__endpoint=status&type=seo&route=brands&key=:key*"
+    },
+    {
+      "source": "/superchats",
+      "destination": "/api/index?__endpoint=status&type=seo&route=superchats"
+    },
+    {
+      "source": "/usuarios",
+      "destination": "/api/index?__endpoint=status&type=seo&route=usuarios"
+    },
+    {
+      "source": "/comentaristas",
+      "destination": "/api/index?__endpoint=status&type=seo&route=comentaristas"
+    },
+    {
+      "source": "/bots",
+      "destination": "/api/index?__endpoint=status&type=seo&route=bots"
+    },
+    {
+      "source": "/face-off",
+      "destination": "/api/index?__endpoint=status&type=seo&route=face-off"
+    },
+    {
+      "source": "/face-off/:slug*",
+      "destination": "/api/index?__endpoint=status&type=seo&route=face-off&id=:slug*"
+    },
+    {
+      "source": "/contacto",
+      "destination": "/api/index?__endpoint=status&type=seo&route=contacto"
+    },
+    {
+      "source": "/contact",
+      "destination": "/api/index?__endpoint=status&type=seo&route=contact"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

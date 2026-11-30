@@ -4308,11 +4308,22 @@ async function startServer() {
     });
 
     app.use(async (req, res, next) => {
-      const cleanPath = (req.path || '/').split('?')[0];
-      if (
-        req.method === 'GET' &&
-        (cleanPath === '/channels' || cleanPath.startsWith('/channel/'))
-      ) {
+      const cleanPath = ((req.path || '/').split('?')[0].replace(/\/+$/, '') || '/');
+      const isSeoPageRoute =
+        cleanPath === '/channels' ||
+        cleanPath.startsWith('/channel/') ||
+        cleanPath === '/streams' ||
+        cleanPath === '/brands' ||
+        cleanPath.startsWith('/brands/') ||
+        cleanPath === '/superchats' ||
+        cleanPath === '/usuarios' ||
+        cleanPath === '/comentaristas' ||
+        cleanPath === '/bots' ||
+        cleanPath === '/face-off' ||
+        cleanPath.startsWith('/face-off/') ||
+        cleanPath === '/contacto' ||
+        cleanPath === '/contact';
+      if (req.method === 'GET' && isSeoPageRoute) {
         try {
           const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
           const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);

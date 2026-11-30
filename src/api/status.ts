@@ -111,9 +111,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const baseUrl = resolveBaseUrl(req.headers as Record<string, string | string[] | undefined>);
     const rawRoute = String(req.query?.route || req.url || '/');
     const idParam = req.query?.id ? String(req.query.id) : '';
+    const keyParam = req.query?.key ? String(req.query.key) : '';
     let routePath = rawRoute.split('?')[0];
     if (routePath === 'channel' && idParam) {
       routePath = `/channel/${idParam}`;
+    } else if (routePath === 'brands' && keyParam) {
+      routePath = `/brands/${keyParam}`;
+    } else if (routePath === 'face-off' && idParam) {
+      routePath = `/face-off/${idParam}`;
     } else if (routePath === 'channels') {
       routePath = '/channels';
     } else if (!routePath.startsWith('/')) {
