@@ -407,6 +407,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               hideReanalyze={true}
               hideSubtitles={true}
               hideTranscriptButton={true}
+              minimalPlayerUi={true}
             />
           )}
 

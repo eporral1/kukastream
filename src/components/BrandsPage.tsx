@@ -269,8 +269,10 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">
                 Auditoría de pauta para agencias y marcas
               </p>
-              <h1 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-black text-slate-950 tracking-tight leading-[1.08] text-balance">
-                 El PNT salió al aire. ¿Cuántos estaban mirando?
+              <h1 className="text-2xl sm:text-3xl lg:text-[2.05rem] font-black text-slate-950 tracking-tight leading-[1.12]">
+                El PNT salió al aire.
+                <br />
+                ¿Cuántos estaban mirando?
               </h1>
               <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
                 Detectamos automáticamente PNT, spots y menciones comerciales en canales de YouTube. Identificamos anunciantes, emisiones y momentos de aparición, cruzando cada anuncio con los datos de audiencia de YouTube.

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { Subtitles, Play, RefreshCw, Clock, Users, List, Megaphone, Square } from 'lucide-react';
+import { Subtitles, Play, Pause, RefreshCw, Clock, Users, List, Megaphone, Square, Volume2, VolumeX, Maximize2 } from 'lucide-react';
 import { MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
 import { VideoAdsPanel, VideoAdsAnalysis } from './VideoAdsPanel';
@@ -55,6 +55,7 @@ interface StreamVideoWithCaptionsProps {
   allowCaptionDownload?: boolean;
   hideTranscriptButton?: boolean;
   hideSubtitles?: boolean;
+  minimalPlayerUi?: boolean;
   transcribeTriggerSeq?: number;
   stopAdsTriggerSeq?: number;
   onAdsStateChange?: (state: { count: number | null; loading: boolean }) => void;
@@ -328,6 +329,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   allowCaptionDownload = false,
   hideTranscriptButton = false,
   hideSubtitles = false,
+  minimalPlayerUi = false,
   transcribeTriggerSeq = 0,
   stopAdsTriggerSeq = 0,
   onAdsStateChange,
@@ -359,6 +361,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [videoDuration, setVideoDuration] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // Full downloaded subtitle track (downloaded ONCE per video, then synced purely locally by currentTime)
   const [cues, setCues] = useState<VideoCaptionCue[]>([]);
@@ -1197,9 +1200,14 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       hl: 'es',
       playsinline: '1',
       enablejsapi: '1',
+      iv_load_policy: '3',
       origin: window.location.origin,
       widgetid: String(widgetId),
     });
+    if (minimalPlayerUi) {
+      embedParams.set('controls', '0');
+      embedParams.set('modestbranding', '1');
+    }
     if (window !== window.top && document.referrer) {
       embedParams.set('widget_referrer', document.referrer.slice(0, 256));
     }
@@ -1289,6 +1297,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       pauseVideo: () => {
         postToYouTube({ event: 'command', func: 'pauseVideo', args: [] });
       },
+      mute: () => {
+        postToYouTube({ event: 'command', func: 'mute', args: [] });
+      },
+      unMute: () => {
+        postToYouTube({ event: 'command', func: 'unMute', args: [] });
+      },
       getCurrentTime: () => getInterpolatedTime(),
       getDuration: () => Number(playerInfo.duration) || 0,
       getPlayerState: () => Number(playerInfo.playerState),
@@ -1359,6 +1373,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           }
           if (typeof info.duration === 'number' && info.duration > 0) {
             playerInfo.duration = info.duration;
+          }
+          if (typeof info.muted === 'boolean') {
+            setIsMuted(info.muted);
           }
           if (typeof info.playerState === 'number') {
             const prevState = playerInfo.playerState;
@@ -1468,7 +1485,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         container.innerHTML = '';
       }
     };
-  }, [videoId, isVideoVisible, hideSubtitles, performReadyPlayerSeek, verifySeekApplied]);
+  }, [videoId, isVideoVisible, hideSubtitles, minimalPlayerUi, performReadyPlayerSeek, verifySeekApplied]);
 
   // Build YouTube-width rolling caption lines once whenever downloaded cues update
   const captionLines = useMemo(() => buildYouTubeCaptionLines(cues), [cues]);
@@ -1706,6 +1723,38 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     handleSeekToSecond(line.start);
   };
 
+  const handleTogglePlayPause = useCallback(() => {
+    const p = playerInstanceRef.current;
+    if (!p) return;
+    if (isPlaying) {
+      p.pauseVideo?.();
+      setIsPlaying(false);
+    } else {
+      p.playVideo?.();
+      setIsPlaying(true);
+    }
+  }, [isPlaying]);
+
+  const handleToggleMute = useCallback(() => {
+    const p = playerInstanceRef.current;
+    if (!p) return;
+    if (isMuted) {
+      p.unMute?.();
+      setIsMuted(false);
+    } else {
+      p.mute?.();
+      setIsMuted(true);
+    }
+  }, [isMuted]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      playerWrapperRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
   const handleToggleAdsPanel = () => {
     const nextOpen = !showAdsPanel;
     setShowAdsPanel(nextOpen);
@@ -1802,17 +1851,92 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             </div>
           )}
 
+          {/* External slim scrubber & playback controls when YouTube UI is hidden */}
+          {minimalPlayerUi && (
+            <div className="px-3.5 pt-2.5 pb-1.5 bg-[#111318] border-t border-white/10 space-y-2">
+              {videoDuration > 0 && (
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, Math.floor(videoDuration))}
+                    value={Math.min(Math.floor(currentTime), Math.max(1, Math.floor(videoDuration)))}
+                    onChange={(e) => handleSeekToSecond(Number(e.target.value))}
+                    aria-label="Línea de tiempo del video"
+                    className="w-full h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-amber-400"
+                  />
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 text-xs text-gray-200">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleTogglePlayPause}
+                    aria-label={isPlaying ? 'Pausar video' : 'Reproducir video'}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSeekToSecond(Math.max(0, currentTime - 10))}
+                    className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 text-[11px] font-mono font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+                    title="Retroceder 10 segundos"
+                  >
+                    -10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSeekToSecond(currentTime + 10)}
+                    className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 text-[11px] font-mono font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+                    title="Adelantar 10 segundos"
+                  >
+                    +10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    aria-label={isMuted ? 'Activar sonido' : 'Silenciar'}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  </button>
+                  <span className="ml-1 font-mono text-[11px] text-gray-300 tabular-nums">
+                    {formatOffsetTime(currentTime)}
+                    {videoDuration > 0 ? ` / ${formatOffsetTime(videoDuration)}` : ''}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  aria-label="Pantalla completa"
+                  className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition-colors cursor-pointer"
+                  title="Pantalla completa"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Slim Sync & Audience Bar underneath the captions */}
           <div className="px-3.5 py-1.5 bg-gray-900/95 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-300">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-gray-200 bg-black/50 px-2 py-0.5 rounded">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isPlaying ? 'bg-red-500 animate-pulse' : 'bg-gray-500'
-                  }`}
-                />
-                <span>{formatOffsetTime(currentTime)}</span>
-              </span>
+              {!minimalPlayerUi && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-gray-200 bg-black/50 px-2 py-0.5 rounded">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isPlaying ? 'bg-red-500 animate-pulse' : 'bg-gray-500'
+                    }`}
+                  />
+                  <span>{formatOffsetTime(currentTime)}</span>
+                </span>
+              )}
 
               {syncedAudience.clockTimeLabel && (
                 <div className="inline-flex items-center gap-1.5 flex-wrap">
