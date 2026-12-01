@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { Subtitles, Play, Pause, RefreshCw, Clock, Users, List, Megaphone, Square, Volume2, VolumeX, Maximize2 } from 'lucide-react';
 import { MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
-import { VideoAdsPanel, VideoAdsAnalysis } from './VideoAdsPanel';
+import { VideoAdsPanel, VideoAdsAnalysis, DetectedAdItem } from './VideoAdsPanel';
 
 export interface VideoCaptionWord {
   t: number;
@@ -56,6 +56,8 @@ interface StreamVideoWithCaptionsProps {
   hideTranscriptButton?: boolean;
   hideSubtitles?: boolean;
   minimalPlayerUi?: boolean;
+  initialBrand?: string;
+  initialSeekSec?: number;
   transcribeTriggerSeq?: number;
   stopAdsTriggerSeq?: number;
   onAdsStateChange?: (state: { count: number | null; loading: boolean }) => void;
@@ -68,6 +70,35 @@ interface StreamVideoWithCaptionsProps {
 }
 
 let nextYtWidgetId = 1;
+
+function normalizeVideoAdBrandText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function findFirstAdByBrand(
+  ads: DetectedAdItem[] | undefined | null,
+  brandQuery?: string
+): DetectedAdItem | null {
+  const normQuery = normalizeVideoAdBrandText(brandQuery || '');
+  if (!normQuery || !Array.isArray(ads) || ads.length === 0) return null;
+
+  const pickEarliest = (matches: DetectedAdItem[]) => {
+    if (matches.length === 0) return null;
+    return [...matches].sort((a, b) => a.start_sec - b.start_sec)[0];
+  };
+
+  const exact = pickEarliest(ads.filter((a) => normalizeVideoAdBrandText(a.brand) === normQuery));
+  if (exact) return exact;
+  const startsWith = pickEarliest(
+    ads.filter((a) => normalizeVideoAdBrandText(a.brand).startsWith(normQuery))
+  );
+  if (startsWith) return startsWith;
+  return pickEarliest(ads.filter((a) => normalizeVideoAdBrandText(a.brand).includes(normQuery)));
+}
 
 function isIframeCrossOriginLoaded(iframe: HTMLIFrameElement): boolean {
   try {
@@ -330,6 +361,8 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   hideTranscriptButton = false,
   hideSubtitles = false,
   minimalPlayerUi = false,
+  initialBrand,
+  initialSeekSec,
   transcribeTriggerSeq = 0,
   stopAdsTriggerSeq = 0,
   onAdsStateChange,
@@ -345,8 +378,29 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const captionsListRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const downloadTriggeredRef = useRef<boolean>(false);
-  const latestCurrentTimeRef = useRef<number>(0);
-  const pendingSeekSecRef = useRef<number | null>(null);
+  const initialTargetFromProps = useMemo(() => {
+    if (typeof initialSeekSec === 'number' && Number.isFinite(initialSeekSec) && initialSeekSec >= 0) {
+      return Math.floor(initialSeekSec);
+    }
+    if (initialBrand && initialAdsAnalysis?.ads?.length) {
+      const matchedAd = findFirstAdByBrand(initialAdsAnalysis.ads, initialBrand);
+      if (matchedAd) {
+        return Math.max(0, Math.floor(matchedAd.start_sec));
+      }
+    }
+    return null;
+  }, [initialSeekSec, initialBrand, initialAdsAnalysis]);
+
+  const latestCurrentTimeRef = useRef<number>(initialTargetFromProps ?? 0);
+  const initialStartTargetSecRef = useRef<number | null>(initialTargetFromProps);
+  const appliedInitialBrandSeekKeyRef = useRef<string>(
+    initialTargetFromProps !== null && initialBrand ? `${videoId}::${initialBrand.trim()}` : ''
+  );
+  const pendingSeekSecRef = useRef<number | null>(
+    typeof initialSeekSec === 'number' && Number.isFinite(initialSeekSec) && initialSeekSec >= 0
+      ? Math.floor(initialSeekSec)
+      : null
+  );
   const desiredSeekRef = useRef<{ sec: number; retriesLeft: number; expiresAt: number } | null>(null);
   const adsAbortControllerRef = useRef<AbortController | null>(null);
   const onAdsStateChangeRef = useRef(onAdsStateChange);
@@ -358,7 +412,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
   const isVideoVisible = showVideo !== undefined ? showVideo : true;
 
-  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [currentTime, setCurrentTime] = useState<number>(() => initialTargetFromProps ?? 0);
   const [videoDuration, setVideoDuration] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -1057,6 +1111,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const performReadyPlayerSeek = useCallback(
     (targetSec: number, scrollIntoView = false) => {
       const safeSec = Math.max(0, Number(targetSec) || 0);
+      initialStartTargetSecRef.current = null;
       desiredSeekRef.current = {
         sec: safeSec,
         retriesLeft: 4,
@@ -1208,6 +1263,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       embedParams.set('controls', '0');
       embedParams.set('modestbranding', '1');
     }
+    if (initialStartTargetSecRef.current !== null && initialStartTargetSecRef.current > 0) {
+      embedParams.set('start', String(Math.floor(initialStartTargetSecRef.current)));
+    }
     if (window !== window.top && document.referrer) {
       embedParams.set('widget_referrer', document.referrer.slice(0, 256));
     }
@@ -1265,6 +1323,18 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         ) {
           return;
         }
+        const initialTarget = initialStartTargetSecRef.current;
+        if (
+          initialTarget !== null &&
+          initialTarget > 0 &&
+          playerInfo.playerState === -1 &&
+          t < 2
+        ) {
+          return;
+        }
+        if (playerInfo.playerState === 1 || t >= 2) {
+          initialStartTargetSecRef.current = null;
+        }
         latestCurrentTimeRef.current = t;
         setCurrentTime(t);
       }
@@ -1290,6 +1360,14 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       seekTo: (seconds: number, allowSeekAhead = true) => {
         const sec = Math.max(0, Number(seconds) || 0);
         postToYouTube({ event: 'command', func: 'seekTo', args: [sec, Boolean(allowSeekAhead)] });
+      },
+      cueVideoAt: (seconds: number) => {
+        const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+        postToYouTube({
+          event: 'command',
+          func: 'cueVideoById',
+          args: [{ videoId, startSeconds: sec }],
+        });
       },
       playVideo: () => {
         postToYouTube({ event: 'command', func: 'playVideo', args: [] });
@@ -1486,6 +1564,36 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       }
     };
   }, [videoId, isVideoVisible, hideSubtitles, minimalPlayerUi, performReadyPlayerSeek, verifySeekApplied]);
+
+  // When ?brand=xxx is passed (and ?t= is not), automatically select and cue the first measurement timestamp of that brand
+  useEffect(() => {
+    const trimmed = (initialBrand || '').trim();
+    if (!trimmed || !adsAnalysis?.ads?.length) return;
+    if (typeof initialSeekSec === 'number' && Number.isFinite(initialSeekSec) && initialSeekSec >= 0) {
+      return;
+    }
+    const applyKey = `${videoId}::${trimmed}`;
+    if (appliedInitialBrandSeekKeyRef.current === applyKey) return;
+
+    const firstAd = findFirstAdByBrand(adsAnalysis.ads, trimmed);
+    if (!firstAd) return;
+
+    appliedInitialBrandSeekKeyRef.current = applyKey;
+    const targetSec = Math.max(0, Math.floor(firstAd.start_sec));
+    initialStartTargetSecRef.current = targetSec;
+    latestCurrentTimeRef.current = targetSec;
+    setCurrentTime(targetSec);
+
+    const p = playerInstanceRef.current;
+    if (p && isPlayerReadyRef.current) {
+      const state = typeof p.getPlayerState === 'function' ? Number(p.getPlayerState()) : -1;
+      if (state === 1 || state === 2) {
+        p.seekTo?.(targetSec, true);
+      } else {
+        p.cueVideoAt?.(targetSec);
+      }
+    }
+  }, [initialBrand, initialSeekSec, adsAnalysis, videoId]);
 
   // Build YouTube-width rolling caption lines once whenever downloaded cues update
   const captionLines = useMemo(() => buildYouTubeCaptionLines(cues), [cues]);
@@ -2122,6 +2230,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               onDeleteSingleAd={allowAdTimestampAdjust ? handleDeleteSingleAd : undefined}
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}
               deletingAds={deletingAds}
+              initialBrand={initialBrand}
             />
           )}
 
@@ -2204,6 +2313,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               onDeleteSingleAd={allowAdTimestampAdjust ? handleDeleteSingleAd : undefined}
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}
               deletingAds={deletingAds}
+              initialBrand={initialBrand}
             />
           </div>
         )}

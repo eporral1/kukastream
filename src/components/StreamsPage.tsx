@@ -112,76 +112,97 @@ export const StreamsPage: React.FC<StreamsPageProps> = ({
     if (!Array.isArray(streams)) return [];
     const q = cleanSearchTerm.toLowerCase();
 
-    return streams.filter((s) => {
-      if (!s) return false;
-      if (s.channel === '@Radio10am') return false;
-      if (isStreamTitleBlocked(s.video_title)) return false;
-      const hasSuperchats = Number(s.superchats_total) > 0 || Number(s.superchats_count) > 0;
-      const matchesSuperchat = !filterSuperchatsOnly || hasSuperchats;
+    const sorted = streams
+      .filter((s) => {
+        if (!s) return false;
+        if (s.channel === '@Radio10am') return false;
+        if (isStreamTitleBlocked(s.video_title)) return false;
+        const hasSuperchats = Number(s.superchats_total) > 0 || Number(s.superchats_count) > 0;
+        const matchesSuperchat = !filterSuperchatsOnly || hasSuperchats;
 
-      if (!q) return matchesSuperchat;
+        if (!q) return matchesSuperchat;
 
-      const title = (s.video_title || '').toLowerCase();
-      const channelName = (s.channel_name || '').toLowerCase();
-      const channelHandle = (s.channel || '').toLowerCase();
-      const videoId = (s.video_id || '').toLowerCase();
+        const title = (s.video_title || '').toLowerCase();
+        const channelName = (s.channel_name || '').toLowerCase();
+        const channelHandle = (s.channel || '').toLowerCase();
+        const videoId = (s.video_id || '').toLowerCase();
 
-      // Check full phrase match
-      const exactMatch =
-        title.includes(q) || channelName.includes(q) || channelHandle.includes(q) || videoId.includes(q);
+        // Check full phrase match
+        const exactMatch =
+          title.includes(q) || channelName.includes(q) || channelHandle.includes(q) || videoId.includes(q);
 
-      if (exactMatch) return matchesSuperchat;
+        if (exactMatch) return matchesSuperchat;
 
-      // Check multi-word match (all words present in title or channel)
-      const words = q.split(/\s+/).filter(Boolean);
-      if (words.length > 1) {
-        const allWordsInTitle = words.every((w) => title.includes(w));
-        const allWordsInChannel = words.every((w) => channelName.includes(w));
-        if (allWordsInTitle || allWordsInChannel) {
-          return matchesSuperchat;
+        // Check multi-word match (all words present in title or channel)
+        const words = q.split(/\s+/).filter(Boolean);
+        if (words.length > 1) {
+          const allWordsInTitle = words.every((w) => title.includes(w));
+          const allWordsInChannel = words.every((w) => channelName.includes(w));
+          if (allWordsInTitle || allWordsInChannel) {
+            return matchesSuperchat;
+          }
         }
-      }
 
-      return false;
-    })
-    .sort((a, b) => {
-      const aAvg = Number(a.avg_viewers ?? a.old_viewers ?? a.concurrent_viewers) || 0;
-      const bAvg = Number(b.avg_viewers ?? b.old_viewers ?? b.concurrent_viewers) || 0;
-      const aLikes = Number(a.current_likes ?? a.max_likes ?? a.old_likes) || 0;
-      const bLikes = Number(b.current_likes ?? b.max_likes ?? b.old_likes) || 0;
-      const aComments = Number(a.comments_count) || 0;
-      const bComments = Number(b.comments_count) || 0;
-      const aUsers = Math.max(0, Number(a.unique_commentators || 0));
-      const bUsers = Math.max(0, Number(b.unique_commentators || 0));
+        return false;
+      })
+      .sort((a, b) => {
+        const aAvg = Number(a.avg_viewers ?? a.old_viewers ?? a.concurrent_viewers) || 0;
+        const bAvg = Number(b.avg_viewers ?? b.old_viewers ?? b.concurrent_viewers) || 0;
+        const aLikes = Number(a.current_likes ?? a.max_likes ?? a.old_likes) || 0;
+        const bLikes = Number(b.current_likes ?? b.max_likes ?? b.old_likes) || 0;
+        const aComments = Number(a.comments_count) || 0;
+        const bComments = Number(b.comments_count) || 0;
+        const aUsers = Math.max(0, Number(a.unique_commentators || 0));
+        const bUsers = Math.max(0, Number(b.unique_commentators || 0));
 
-      const aLikesRatio = aAvg > 0 ? aLikes / aAvg : 0;
-      const bLikesRatio = bAvg > 0 ? bLikes / bAvg : 0;
-      const aChatRatio = a.chatters_per_viewer !== undefined && Number(a.chatters_per_viewer) > 0
-        ? Math.min(1, Number(a.chatters_per_viewer))
-        : (aAvg > 0 ? Math.min(1, aUsers / aAvg) : 0);
-      const bChatRatio = b.chatters_per_viewer !== undefined && Number(b.chatters_per_viewer) > 0
-        ? Math.min(1, Number(b.chatters_per_viewer))
-        : (bAvg > 0 ? Math.min(1, bUsers / bAvg) : 0);
-      const aMsgsPerUser = aUsers > 0 ? aComments / aUsers : 0;
-      const bMsgsPerUser = bUsers > 0 ? bComments / bUsers : 0;
+        const aLikesRatio = aAvg > 0 ? aLikes / aAvg : 0;
+        const bLikesRatio = bAvg > 0 ? bLikes / bAvg : 0;
+        const aChatRatio =
+          a.chatters_per_viewer !== undefined && Number(a.chatters_per_viewer) > 0
+            ? Math.min(1, Number(a.chatters_per_viewer))
+            : aAvg > 0
+            ? Math.min(1, aUsers / aAvg)
+            : 0;
+        const bChatRatio =
+          b.chatters_per_viewer !== undefined && Number(b.chatters_per_viewer) > 0
+            ? Math.min(1, Number(b.chatters_per_viewer))
+            : bAvg > 0
+            ? Math.min(1, bUsers / bAvg)
+            : 0;
+        const aMsgsPerUser = aUsers > 0 ? aComments / aUsers : 0;
+        const bMsgsPerUser = bUsers > 0 ? bComments / bUsers : 0;
 
-      if (sortBy === 'likes') {
-        return bLikesRatio - aLikesRatio || bAvg - aAvg;
-      }
-      if (sortBy === 'chat_users') {
-        return bChatRatio - aChatRatio || bAvg - aAvg;
-      }
-      if (sortBy === 'comments') {
-        return bMsgsPerUser - aMsgsPerUser || bAvg - aAvg;
-      }
-      if (sortBy === 'superchats') {
-        const aSuperchats = Number(a.superchats_total) || 0;
-        const bSuperchats = Number(b.superchats_total) || 0;
-        return bSuperchats - aSuperchats || bAvg - aAvg;
-      }
-      // default: 'viewers'
-      return bAvg - aAvg;
-    });
+        if (sortBy === 'likes') {
+          return bLikesRatio - aLikesRatio || bAvg - aAvg;
+        }
+        if (sortBy === 'chat_users') {
+          return bChatRatio - aChatRatio || bAvg - aAvg;
+        }
+        if (sortBy === 'comments') {
+          return bMsgsPerUser - aMsgsPerUser || bAvg - aAvg;
+        }
+        if (sortBy === 'superchats') {
+          const aSuperchats = Number(a.superchats_total) || 0;
+          const bSuperchats = Number(b.superchats_total) || 0;
+          return bSuperchats - aSuperchats || bAvg - aAvg;
+        }
+        // default: 'viewers'
+        return bAvg - aAvg;
+      });
+
+    // Keep only one emission per channel regardless of sort order
+    const seenChannels = new Set<string>();
+    const uniqueByChannel: Stream[] = [];
+    for (const s of sorted) {
+      const chKey = String(s.channel_id || s.channel || s.channel_name || s.video_id || '')
+        .trim()
+        .toLowerCase();
+      if (chKey && seenChannels.has(chKey)) continue;
+      if (chKey) seenChannels.add(chKey);
+      uniqueByChannel.push(s);
+    }
+
+    return uniqueByChannel;
   }, [streams, cleanSearchTerm, filterSuperchatsOnly, sortBy]);
 
   useEffect(() => {

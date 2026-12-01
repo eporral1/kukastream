@@ -182,9 +182,10 @@ export async function generateSitemapXml(baseUrl: string): Promise<string> {
 
   const staticSections = [
     { path: '/', changefreq: 'always', priority: '1.0' },
+    { path: '/ranking', changefreq: 'always', priority: '0.9' },
     { path: '/channels', changefreq: 'hourly', priority: '0.9' },
     { path: '/streams', changefreq: 'hourly', priority: '0.9' },
-    { path: '/brands', changefreq: 'hourly', priority: '0.9' },
+    { path: '/brands', changefreq: 'hourly', priority: '0.8' },
     { path: '/superchats', changefreq: 'hourly', priority: '0.8' },
     { path: '/usuarios', changefreq: 'hourly', priority: '0.8' },
     { path: '/face-off', changefreq: 'daily', priority: '0.8' },
@@ -265,9 +266,9 @@ function buildPrerenderShell(mainHtml: string): string {
           <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
           <div class="flex flex-wrap gap-4 text-sm font-medium text-gray-700">
             <a href="/">Home</a>
+            <a href="/ranking">Ranking en vivo</a>
             <a href="/channels">Canales</a>
             <a href="/streams">Streams</a>
-            <a href="/brands">Brands</a>
             <a href="/superchats">Superchats</a>
             <a href="/face-off">Face-Off</a>
             <a href="/usuarios">Usuarios</a>
@@ -676,8 +677,8 @@ export async function resolveRouteSeoMeta(
     };
   }
 
-  if (cleanPath === '/brands') {
-    const title = `${SITE_NAME} - Brands`;
+  if (cleanPath === '/' || cleanPath === '/brands') {
+    const title = `${SITE_NAME} - Brands & Auditoría de Pauta en Streaming`;
     let summary = {
       total_streams: 0,
       total_ads: 0,
@@ -1049,6 +1050,24 @@ export async function resolveRouteSeoMeta(
     const prerenderBody = buildPrerenderShell(`
       <div class="space-y-3">
         <h1 class="text-3xl font-extrabold text-gray-900">Contacto — ${escapeHtmlAttrServer(SITE_NAME)}</h1>
+        <p class="text-sm text-gray-700">${escapeHtmlAttrServer(description)}</p>
+      </div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/ranking') {
+    const title = `${SITE_NAME} - Ranking en vivo de streamings`;
+    const description = `Ranking en vivo, métricas de audiencia concurrente en tiempo real, likes, superchats y estadísticas de canales de streaming de Argentina.`;
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-3">
+        <h1 class="text-3xl font-extrabold text-gray-900">Ranking En Vivo — ${escapeHtmlAttrServer(SITE_NAME)}</h1>
         <p class="text-sm text-gray-700">${escapeHtmlAttrServer(description)}</p>
       </div>
     `);

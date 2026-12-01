@@ -4310,6 +4310,8 @@ async function startServer() {
     app.use(async (req, res, next) => {
       const cleanPath = ((req.path || '/').split('?')[0].replace(/\/+$/, '') || '/');
       const isSeoPageRoute =
+        cleanPath === '/' ||
+        cleanPath === '/ranking' ||
         cleanPath === '/channels' ||
         cleanPath.startsWith('/channel/') ||
         cleanPath === '/streams' ||

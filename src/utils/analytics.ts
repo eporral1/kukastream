@@ -82,8 +82,11 @@ export function getSectionTitle(pathname: string, channelName?: string): { title
   if (cleanPath.startsWith('/face-off')) {
     return { title: `${SITE_NAME} - Face-Off`, section: 'Face-Off' };
   }
+  if (cleanPath === '/ranking') {
+    return { title: `${SITE_NAME} - Ranking en vivo de streamings`, section: 'Ranking en vivo' };
+  }
   if (cleanPath === '/brands') {
-    return { title: `${SITE_NAME} - Brands`, section: 'Brands' };
+    return { title: `${SITE_NAME} - Brands & Auditoría de Pauta en Streaming`, section: 'Home' };
   }
   if (cleanPath.startsWith('/brands/')) {
     return { title: `${SITE_NAME} - Brands · Emisión Auditada`, section: 'Brands Detalle' };
@@ -98,7 +101,7 @@ export function getSectionTitle(pathname: string, channelName?: string): { title
   }
 
   return {
-    title: `${SITE_NAME} - Ranking en vivo de streamings`,
+    title: `${SITE_NAME} - Brands & Auditoría de Pauta en Streaming`,
     section: 'Home',
   };
 }

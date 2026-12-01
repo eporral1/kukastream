@@ -36,6 +36,10 @@
       "destination": "/api/index?__endpoint=status&type=seo&route=streams"
     },
     {
+      "source": "/ranking",
+      "destination": "/api/index?__endpoint=status&type=seo&route=ranking"
+    },
+    {
       "source": "/brands",
       "destination": "/api/index?__endpoint=status&type=seo&route=brands"
     },

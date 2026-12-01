@@ -226,37 +226,19 @@ function escapeHtmlAttr(str: string): string {
 }
 
 function buildHomeMetaDescription(data: InitialPrerenderData): string {
-  const visibleLive = (data.streams || []).slice(0, 10);
-  const visibleRecent = data.recentStreams || [];
-  const visibleStreams = [...visibleLive, ...visibleRecent];
   const channelsList = data.channelsList && data.channelsList.length > 0 ? data.channelsList : [];
-
-  const streamLabels = visibleStreams
-    .map((s) => {
-      const ch = (s.channel_name || s.channel || '').trim();
-      const title = (s.video_title || '').trim();
-      return ch && title ? `${ch} (${title})` : ch || title;
-    })
-    .filter(Boolean);
-
   const visibleChannelNames = Array.from(
     new Set(
-      [
-        ...visibleStreams.map((s) => (s.channel_name || s.channel || '').trim()),
-        ...channelsList.map((c) => (c.channel_name || c.channel || '').trim()),
-      ].filter(Boolean)
+      channelsList
+        .map((c) => (c.channel_name || c.channel || '').trim())
+        .filter(Boolean)
     )
-  );
+  ).slice(0, 12);
 
-  if (streamLabels.length > 0) {
-    return `${SITE_NAME} - Emisiones y canales en vivo: ${streamLabels.join(' | ')}${
-      visibleChannelNames.length > 0 ? `. Canales: ${visibleChannelNames.join(', ')}` : ''
-    }.`;
-  }
-  if (visibleChannelNames.length > 0) {
-    return visibleChannelNames.join(', ');
-  }
-  return `${SITE_NAME} - Ranking en vivo, métricas en tiempo real, superchats y estadísticas de canales de streaming en Argentina.`;
+  const base = `${SITE_NAME}: auditoría automática de PNTs, spots, menciones comerciales y audiencia concurrente en canales de streaming de Argentina.`;
+  return visibleChannelNames.length > 0
+    ? `${base} Canales monitoreados: ${visibleChannelNames.join(', ')}.`
+    : base;
 }
 
 function injectPrerenderIntoHtml(rawHtml: string, appHtml: string, jsonLdTag: string, metaDescription: string): string {

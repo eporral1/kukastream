@@ -15,10 +15,12 @@ import { trackEvent } from '../utils/analytics';
 
 interface ContactPageProps {
   onBack?: () => void;
+  initialReason?: string;
 }
 
 const CONTACT_REASONS = [
   'Consulta general',
+  'Reporte de audiencia',
   'Sumar un canal al monitoreo',
   'Publicidad / Sponsors',
   'Prensa / Medios',
@@ -26,12 +28,20 @@ const CONTACT_REASONS = [
   'Otro motivo',
 ];
 
-export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
+export const ContactPage: React.FC<ContactPageProps> = ({ onBack, initialReason }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [subject, setSubject] = useState(CONTACT_REASONS[0]);
+  const [subject, setSubject] = useState(() =>
+    initialReason && CONTACT_REASONS.includes(initialReason) ? initialReason : CONTACT_REASONS[0]
+  );
   const [message, setMessage] = useState('');
   const [website, setWebsite] = useState(''); // Honeypot anti-spam
+
+  React.useEffect(() => {
+    if (initialReason && CONTACT_REASONS.includes(initialReason)) {
+      setSubject(initialReason);
+    }
+  }, [initialReason]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -109,7 +119,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-gray-600 hover:text-blue-600 transition-colors cursor-pointer bg-white px-3.5 py-2 rounded-xl border border-gray-200/80 shadow-2xs"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Volver al ranking en vivo</span>
+            <span>Volver</span>
           </button>
         </div>
       )}
@@ -163,7 +173,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                     onClick={onBack}
                     className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer shadow-xs"
                   >
-                    Ir al inicio
+                    Volver
                   </button>
                 )}
               </div>
@@ -277,7 +287,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                     required
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Escribí tu consulta, propuesta o el link del canal de YouTube que te gustaría sumar..."
+                    placeholder={
+                      subject === 'Reporte de audiencia'
+                        ? 'Canales, programas o marcas que querés analizar...'
+                        : 'Escribí tu consulta, propuesta o el link del canal de YouTube que te gustaría sumar...'
+                    }
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 focus:bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all resize-y"
                   />
                 </div>

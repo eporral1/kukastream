@@ -134,6 +134,33 @@ interface VideoAdsPanelProps {
   onDeleteSingleAd?: (adId: string) => void;
   onDeleteAds?: () => void;
   deletingAds?: boolean;
+  initialBrand?: string;
+}
+
+function normalizeAdBrandText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function findFirstMatchingAdId(ads: DetectedAdItem[] | undefined | null, query?: string): string | null {
+  const normQuery = normalizeAdBrandText(query || '');
+  if (!normQuery || !Array.isArray(ads) || ads.length === 0) return null;
+
+  const pickEarliestId = (matches: DetectedAdItem[]) => {
+    if (matches.length === 0) return null;
+    return [...matches].sort((a, b) => a.start_sec - b.start_sec)[0].id;
+  };
+
+  const exact = pickEarliestId(ads.filter((a) => normalizeAdBrandText(a.brand) === normQuery));
+  if (exact) return exact;
+  const startsWith = pickEarliestId(
+    ads.filter((a) => normalizeAdBrandText(a.brand).startsWith(normQuery))
+  );
+  if (startsWith) return startsWith;
+  return pickEarliestId(ads.filter((a) => normalizeAdBrandText(a.brand).includes(normQuery)));
 }
 
 function formatSignedOffset(offsetSec: number): string {
@@ -194,12 +221,16 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   onDeleteSingleAd,
   onDeleteAds,
   deletingAds = false,
+  initialBrand,
 }) => {
   const [selectedBrand, setSelectedBrand] = useState<string>('ALL');
   const [showAllBrandTags, setShowAllBrandTags] = useState<boolean>(false);
   const [brandRowWidth, setBrandRowWidth] = useState<number>(480);
   const [collapsedBrandLimit, setCollapsedBrandLimit] = useState<number>(6);
   const brandTagsContainerRef = useRef<HTMLDivElement | null>(null);
+  const adsListContainerRef = useRef<HTMLDivElement | null>(null);
+  const initialMatchedAdRef = useRef<HTMLDivElement | null>(null);
+  const scrolledInitialBrandKeyRef = useRef<string>('');
   const [editingBrandAdId, setEditingBrandAdId] = useState<string | null>(null);
   const [editingBrandValue, setEditingBrandValue] = useState<string>('');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
@@ -209,6 +240,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
   useEffect(() => {
     setShowAllBrandTags(false);
+    scrolledInitialBrandKeyRef.current = '';
   }, [videoId]);
 
   const brandCounts = useMemo(() => {
@@ -219,6 +251,35 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
     }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [analysis]);
+
+  const initialMatchedAdId = useMemo(
+    () => findFirstMatchingAdId(analysis?.ads, initialBrand),
+    [analysis?.ads, initialBrand]
+  );
+
+  useEffect(() => {
+    const trimmed = (initialBrand || '').trim();
+    if (!trimmed || !initialMatchedAdId) return;
+    const scrollKey = `${videoId}::${trimmed}::${initialMatchedAdId}`;
+    if (scrolledInitialBrandKeyRef.current === scrollKey) return;
+    scrolledInitialBrandKeyRef.current = scrollKey;
+
+    const timer = window.setTimeout(() => {
+      const container = adsListContainerRef.current;
+      const target = initialMatchedAdRef.current;
+      if (!target) return;
+      if (container && container.scrollHeight > container.clientHeight) {
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop =
+          container.scrollTop +
+          (targetRect.top - containerRect.top) -
+          Math.max(0, (container.clientHeight - targetRect.height) / 3);
+        container.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [initialBrand, initialMatchedAdId, videoId]);
 
   const effectiveSelectedBrand = useMemo(() => {
     if (selectedBrand === 'ALL') return 'ALL';
@@ -671,6 +732,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
         </div>
       ) : (
         <div
+          ref={adsListContainerRef}
           className={
             isDark
               ? 'max-h-72 overflow-y-auto divide-y divide-gray-800/80'
@@ -681,9 +743,11 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
         >
           {filteredAds.map((ad) => {
             const isActive =
-              typeof activeTimeSec === 'number' &&
-              activeTimeSec >= ad.start_sec - 2 &&
-              activeTimeSec <= ad.end_sec + 3;
+              (typeof activeTimeSec === 'number' &&
+                activeTimeSec >= ad.start_sec - 2 &&
+                activeTimeSec <= ad.end_sec + 3) ||
+              (initialMatchedAdId === ad.id &&
+                (typeof activeTimeSec !== 'number' || activeTimeSec === 0));
             const adClockOffset = Number(ad.clock_offset_sec || 0);
             const audience = getAudienceAtSecond
               ? getAudienceAtSecond(ad.start_sec, adClockOffset)
@@ -698,6 +762,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
             return (
               <div
                 key={ad.id}
+                ref={initialMatchedAdId === ad.id ? initialMatchedAdRef : undefined}
                 role={canSeekCard ? 'button' : undefined}
                 tabIndex={canSeekCard ? 0 : undefined}
                 title={

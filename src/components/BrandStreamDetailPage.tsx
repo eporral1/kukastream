@@ -44,6 +44,8 @@ interface BrandStreamDetailResponse {
 
 interface BrandStreamDetailPageProps {
   streamKey: string;
+  initialBrand?: string;
+  initialSeekSec?: number;
   onBack: () => void;
   onNavigateChannel: (channelHandle: string) => void;
 }
@@ -81,6 +83,8 @@ function sortTimelineChronologically<T extends { scrape_date: string; raw_date?:
 
 export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
   streamKey,
+  initialBrand,
+  initialSeekSec,
   onBack,
   onNavigateChannel,
 }) => {
@@ -155,7 +159,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
           className="inline-flex items-center space-x-2 text-sm font-semibold text-gray-600 hover:text-blue-600 transition-colors bg-white px-4 py-2 rounded-lg border border-gray-200 shadow-xs hover:border-gray-300 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Volver a Brands</span>
+          <span>Volver al inicio</span>
         </button>
 
         {detail?.channel && (
@@ -211,7 +215,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               onClick={onBack}
               className="text-xs font-semibold bg-red-100 hover:bg-red-200 text-red-900 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
-              Volver a Brands
+              Volver al inicio
             </button>
           </div>
         </div>
@@ -408,6 +412,8 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               hideSubtitles={true}
               hideTranscriptButton={true}
               minimalPlayerUi={true}
+              initialBrand={initialBrand}
+              initialSeekSec={initialSeekSec}
             />
           )}
 

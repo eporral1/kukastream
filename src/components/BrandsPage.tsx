@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Search,
   RefreshCw,
@@ -108,13 +108,81 @@ export interface BrandsListSummary {
 
 type BrandsSortOption = 'recent' | 'viewers' | 'ads';
 
+function normalizeBrandMatchText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function findFirstMatchingBrand(candidates: string[], query: string): string | null {
+  const normQuery = normalizeBrandMatchText(query);
+  if (!normQuery || candidates.length === 0) return null;
+
+  const exact = candidates.find((c) => normalizeBrandMatchText(c) === normQuery);
+  if (exact) return exact;
+
+  const startsWith = candidates.find((c) => normalizeBrandMatchText(c).startsWith(normQuery));
+  if (startsWith) return startsWith;
+
+  const includes = candidates.find((c) => normalizeBrandMatchText(c).includes(normQuery));
+  return includes || null;
+}
+
+interface HeroBrandMatch {
+  sampleIndex: number;
+  streamKey: string;
+  adId: string;
+  adIndex: number;
+  brand: string;
+}
+
+function findHeroSampleBrandMatch(
+  pool: PrecalculatedHeroSample[],
+  query: string
+): HeroBrandMatch | null {
+  const normQuery = normalizeBrandMatchText(query);
+  if (!normQuery || pool.length === 0) return null;
+
+  const matchers: Array<(candidate: string) => boolean> = [
+    (c) => normalizeBrandMatchText(c) === normQuery,
+    (c) => normalizeBrandMatchText(c).startsWith(normQuery),
+    (c) => normalizeBrandMatchText(c).includes(normQuery),
+  ];
+
+  for (const matcher of matchers) {
+    for (let sampleIndex = 0; sampleIndex < pool.length; sampleIndex++) {
+      const sample = pool[sampleIndex];
+      const adIndex = sample.ads.findIndex((ad) => matcher(ad.brand));
+      if (adIndex !== -1) {
+        const ad = sample.ads[adIndex];
+        return {
+          sampleIndex,
+          streamKey: sample.stream_key,
+          adId: ad.id,
+          adIndex,
+          brand: ad.brand,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 interface BrandsPageProps {
-  onNavigateBrandStream: (streamKey: string) => void;
+  initialBrand?: string;
+  onNavigateBrandStream: (
+    streamKey: string,
+    options?: { brand?: string; seekSec?: number }
+  ) => void;
   onNavigateChannel: (channelHandle: string) => void;
-  onNavigateContact: () => void;
+  onNavigateContact: (reason?: string) => void;
 }
 
 export const BrandsPage: React.FC<BrandsPageProps> = ({
+  initialBrand,
   onNavigateBrandStream,
   onNavigateChannel,
   onNavigateContact,
@@ -143,10 +211,31 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
     return withThree.length > 0 ? withThree : samples;
   }, []);
 
-  const [heroSampleIndex, setHeroSampleIndex] = useState<number>(() =>
-    heroSamplesPool.length > 0 ? Math.floor(Math.random() * heroSamplesPool.length) : 0
+  const heroBrandMatch = useMemo(
+    () => (initialBrand ? findHeroSampleBrandMatch(heroSamplesPool, initialBrand) : null),
+    [heroSamplesPool, initialBrand]
   );
-  const [isHeroPaused, setIsHeroPaused] = useState<boolean>(false);
+
+  const [heroSampleIndex, setHeroSampleIndex] = useState<number>(() =>
+    heroBrandMatch ? heroBrandMatch.sampleIndex : 0
+  );
+  const [isHeroPaused, setIsHeroPaused] = useState<boolean>(() => Boolean(heroBrandMatch));
+  const appliedHeroBrandRef = useRef<string>(initialBrand ? initialBrand.trim() : '');
+  const appliedListBrandRef = useRef<string>('');
+
+  useEffect(() => {
+    const trimmed = (initialBrand || '').trim();
+    if (!trimmed) {
+      appliedHeroBrandRef.current = '';
+      return;
+    }
+    if (appliedHeroBrandRef.current === trimmed) return;
+    appliedHeroBrandRef.current = trimmed;
+    if (heroBrandMatch) {
+      setHeroSampleIndex(heroBrandMatch.sampleIndex);
+      setIsHeroPaused(true);
+    }
+  }, [initialBrand, heroBrandMatch]);
 
   useEffect(() => {
     if (heroSamplesPool.length <= 1 || isHeroPaused) return;
@@ -159,6 +248,20 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
   const heroSample = heroSamplesPool.length > 0
     ? heroSamplesPool[heroSampleIndex % heroSamplesPool.length]
     : null;
+
+  const heroVisibleAds = useMemo(() => {
+    if (!heroSample) return [];
+    if (
+      heroBrandMatch &&
+      heroBrandMatch.streamKey === heroSample.stream_key &&
+      heroBrandMatch.adIndex >= 3
+    ) {
+      const matchedAd = heroSample.ads[heroBrandMatch.adIndex];
+      const others = heroSample.ads.filter((_, idx) => idx !== heroBrandMatch.adIndex).slice(0, 2);
+      return [matchedAd, ...others];
+    }
+    return heroSample.ads.slice(0, 3);
+  }, [heroSample, heroBrandMatch]);
 
   const handlePrevHeroSample = useCallback(() => {
     if (heroSamplesPool.length <= 1) return;
@@ -215,6 +318,54 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([name]) => name);
   }, [streams]);
+
+  const orderedBrandsByStream = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    const byViewers = [...streams].sort(
+      (a, b) => b.avg_viewers - a.avg_viewers || b.ads_count - a.ads_count
+    );
+    for (const s of byViewers) {
+      for (const b of s.unique_brands || []) {
+        if (!seen.has(b)) {
+          seen.add(b);
+          ordered.push(b);
+        }
+      }
+    }
+    return ordered;
+  }, [streams]);
+
+  useEffect(() => {
+    const trimmed = (initialBrand || '').trim();
+    if (!trimmed) {
+      if (appliedListBrandRef.current || appliedHeroBrandRef.current) {
+        setSelectedBrand('all');
+        setSearchQuery('');
+        setIsHeroPaused(false);
+      }
+      appliedListBrandRef.current = '';
+      return;
+    }
+    if (isLoading || streams.length === 0) return;
+    if (appliedListBrandRef.current === trimmed) return;
+
+    appliedListBrandRef.current = trimmed;
+    const matchedBrand = findFirstMatchingBrand(orderedBrandsByStream, trimmed);
+    if (matchedBrand) {
+      setSelectedBrand(matchedBrand);
+      setSearchQuery('');
+    } else {
+      setSelectedBrand('all');
+      setSearchQuery(trimmed);
+    }
+
+    if (!heroBrandMatch) {
+      window.setTimeout(() => {
+        document.getElementById('emisiones-auditadas')?.scrollIntoView({ behavior: 'smooth' });
+      }, 80);
+    }
+  }, [initialBrand, isLoading, streams.length, orderedBrandsByStream, heroBrandMatch]);
 
   const filteredStreams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -275,7 +426,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                 ¿Cuántos estaban mirando?
               </h1>
               <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                Detectamos automáticamente PNT, spots y menciones comerciales en canales de YouTube. Identificamos anunciantes, emisiones y momentos de aparición, cruzando cada anuncio con los datos de audiencia de YouTube.
+                Detectamos automáticamente PNT, spots y menciones comerciales en canales de YouTube.<br/> Identificamos marcas, detectamos sus apariciones en streaming y medimos la audiencia concurrente en cada momento de exposición.
               </p>
             </div>
 
@@ -283,7 +434,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               <button
                 onClick={() => {
                   trackEvent('brands_hero_cta_contact');
-                  onNavigateContact();
+                  onNavigateContact('Reporte de audiencia');
                 }}
                 className="inline-flex items-center gap-2 px-5 py-3 bg-slate-950 hover:bg-blue-700 text-white text-sm font-bold rounded-xl shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
@@ -299,8 +450,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Datos de emisiones reales relevadas en {SITE_NAME} · Sin estimaciones opacas ni
-              reportes manuales.
+              Información de emisiones y audiencia basada en datos de YouTube.
             </p>
           </div>
 
@@ -520,44 +670,64 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
 
                       {/* 3 Detected Ads Preview Rows: ONLY Timestamp, Brand & Viewers */}
                       <div className="divide-y divide-slate-100 bg-white">
-                        {heroSample.ads.slice(0, 3).map((ad) => (
-                          <a
-                            key={ad.id}
-                            href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              trackEvent('open_brand_stream_detail', {
-                                stream_key: heroSample.stream_key,
-                                channel: heroSample.channel,
-                                brand: ad.brand,
-                                source: 'hero_random_measurement_ad',
-                              });
-                              onNavigateBrandStream(heroSample.stream_key);
-                            }}
-                            className="px-5 py-4 sm:px-6 sm:py-4.5 flex items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors cursor-pointer group"
-                          >
-                            <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 group-hover:bg-amber-200 text-slate-950 border border-amber-300/80 tabular-nums whitespace-nowrap shrink-0 transition-colors">
-                                <Play className="w-3 h-3 fill-current" />
-                                <span>{formatOffsetTime(ad.start_sec)}</span>
-                              </span>
+                        {heroVisibleAds.map((ad) => {
+                          const isMatchedAd =
+                            heroBrandMatch?.streamKey === heroSample.stream_key &&
+                            heroBrandMatch.adId === ad.id;
+                          const adDetailHref = `/brands/${encodeURIComponent(heroSample.stream_key)}?brand=${encodeURIComponent(ad.brand)}&t=${Math.floor(ad.start_sec)}`;
 
-                              <span className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
-                                {ad.brand}
-                              </span>
-                            </div>
+                          return (
+                            <a
+                              key={ad.id}
+                              href={adDetailHref}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                trackEvent('open_brand_stream_detail', {
+                                  stream_key: heroSample.stream_key,
+                                  channel: heroSample.channel,
+                                  brand: ad.brand,
+                                  source: 'hero_random_measurement_ad',
+                                });
+                                onNavigateBrandStream(heroSample.stream_key, {
+                                  brand: ad.brand,
+                                  seekSec: ad.start_sec,
+                                });
+                              }}
+                              className={`px-5 py-4 sm:px-6 sm:py-4.5 flex items-center justify-between gap-4 transition-colors cursor-pointer group ${
+                                isMatchedAd
+                                  ? 'bg-blue-50/75 hover:bg-blue-50 ring-1 ring-inset ring-blue-200'
+                                  : 'hover:bg-slate-50/80'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 group-hover:bg-amber-200 text-slate-950 border border-amber-300/80 tabular-nums whitespace-nowrap shrink-0 transition-colors">
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>{formatOffsetTime(ad.start_sec)}</span>
+                                </span>
 
-                            <div className="shrink-0 flex items-center gap-2 text-right">
-                              <Users className="w-4 h-4 text-blue-600 shrink-0" />
-                              <span className="text-lg sm:text-xl font-black text-blue-700 tabular-nums tracking-tight">
-                                {formatNumber(ad.viewers)}
-                              </span>
-                              <span className="hidden sm:inline text-xs font-medium text-slate-500">
-                                espectadores
-                              </span>
-                            </div>
-                          </a>
-                        ))}
+                                <span
+                                  className={`text-sm sm:text-base font-bold transition-colors truncate ${
+                                    isMatchedAd
+                                      ? 'text-blue-700'
+                                      : 'text-slate-900 group-hover:text-blue-600'
+                                  }`}
+                                >
+                                  {ad.brand}
+                                </span>
+                              </div>
+
+                              <div className="shrink-0 flex items-center gap-2 text-right">
+                                <Users className="w-4 h-4 text-blue-600 shrink-0" />
+                                <span className="text-lg sm:text-xl font-black text-blue-700 tabular-nums tracking-tight">
+                                  {formatNumber(ad.viewers)}
+                                </span>
+                                <span className="hidden sm:inline text-xs font-medium text-slate-500">
+                                  espectadores
+                                </span>
+                              </div>
+                            </a>
+                          );
+                        })}
                       </div>
                     </motion.div>
                   </AnimatePresence>
@@ -755,8 +925,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               Emisiones con anuncios medidos
             </h2>
             <p className="text-sm text-slate-600">
-              Hacé clic en cualquier emisión para abrir el reproductor con los anuncios detectados,
-              subtítulos sincronizados y curva de audiencia.
+              Hacé clic en cualquier emisión para abrir el reproductor con los anuncios detectados y la evolución de la audiencia.
             </p>
           </div>
 
@@ -884,7 +1053,10 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               else if (index === 1) badgeStyle = 'bg-slate-300 text-slate-800 ring-2 ring-slate-200 shadow-xs';
               else if (index === 2) badgeStyle = 'bg-amber-700 text-amber-100 ring-2 ring-amber-600 shadow-xs';
 
-              const detailHref = `/brands/${encodeURIComponent(stream.stream_key)}`;
+              const activeBrandFilter = selectedBrand !== 'all' ? selectedBrand : undefined;
+              const detailHref = activeBrandFilter
+                ? `/brands/${encodeURIComponent(stream.stream_key)}?brand=${encodeURIComponent(activeBrandFilter)}`
+                : `/brands/${encodeURIComponent(stream.stream_key)}`;
               const brandsPreview = (stream.unique_brands || []).slice(0, 5);
               const extraBrandsCount = Math.max(0, (stream.unique_brands || []).length - brandsPreview.length);
               const hasGovAds = streamHasGovernmentAds(stream);
@@ -905,7 +1077,10 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                       channel: stream.channel,
                       ads_count: stream.ads_count,
                     });
-                    onNavigateBrandStream(stream.stream_key);
+                    onNavigateBrandStream(
+                      stream.stream_key,
+                      activeBrandFilter ? { brand: activeBrandFilter } : undefined
+                    );
                   }}
                   className="block group bg-white rounded-xl p-5 sm:p-6 border border-gray-200/80 shadow-xs hover:border-blue-300 hover:shadow-md transition-all cursor-pointer"
                 >
@@ -1086,8 +1261,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             ¿Querés auditar toda la pauta de tus clientes en streaming?
           </h2>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-            Configuramos monitoreo diario sobre los canales que pautan tus clientes, alertas por
-            mención de marca o competencia y reportes listos para certificar campañas.
+            Monitoreamos los canales donde pautan tus clientes, detectamos menciones de marca y competencia, y elaboramos reportes con datos de audiencia y evidencia de cada aparición.
           </p>
         </div>
 
@@ -1099,7 +1273,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             }}
             className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-amber-300 text-slate-950 text-sm font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span>Hablar con ventas</span>
+            <span>Solicitar un reporte de muestra</span>
             <ArrowRight className="w-4 h-4" />
           </button>
           {streams.length > 0 && (
