@@ -416,6 +416,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const [videoDuration, setVideoDuration] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const userMutedRef = useRef<boolean>(false);
 
   // Full downloaded subtitle track (downloaded ONCE per video, then synced purely locally by currentTime)
   const [cues, setCues] = useState<VideoCaptionCue[]>([]);
@@ -1142,6 +1143,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           typeof pNow.getPlayerState === 'function' ? Number(pNow.getPlayerState()) : -1;
 
         // Call seekTo synchronously within the user's click event so Chrome preserves user-activation
+        if (!userMutedRef.current) {
+          if (typeof pNow.unMute === 'function') {
+            pNow.unMute();
+          }
+          if (typeof pNow.setVolume === 'function') {
+            pNow.setVolume(100);
+          }
+          setIsMuted(false);
+        }
         if (typeof pNow.seekTo === 'function') {
           pNow.seekTo(safeSec, true);
         }
@@ -1158,6 +1168,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             const activePlayer = playerInstanceRef.current;
             if (!activePlayer) return;
             try {
+              if (!userMutedRef.current) {
+                activePlayer.unMute?.();
+                setIsMuted(false);
+              }
               const state =
                 typeof activePlayer.getPlayerState === 'function'
                   ? Number(activePlayer.getPlayerState())
@@ -1256,6 +1270,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       playsinline: '1',
       enablejsapi: '1',
       iv_load_policy: '3',
+      mute: '0',
       origin: window.location.origin,
       widgetid: String(widgetId),
     });
@@ -1381,6 +1396,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       unMute: () => {
         postToYouTube({ event: 'command', func: 'unMute', args: [] });
       },
+      setVolume: (volume: number) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(volume) || 100)));
+        postToYouTube({ event: 'command', func: 'setVolume', args: [clamped] });
+      },
       getCurrentTime: () => getInterpolatedTime(),
       getDuration: () => Number(playerInfo.duration) || 0,
       getPlayerState: () => Number(playerInfo.playerState),
@@ -1410,6 +1429,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       }
       const wasReady = isPlayerReadyRef.current;
       isPlayerReadyRef.current = true;
+      if (!wasReady && !userMutedRef.current) {
+        bridgePlayer.unMute();
+        setIsMuted(false);
+      }
       readPlayerState();
       if (!wasReady && pendingSeekSecRef.current !== null) {
         const seekTarget = pendingSeekSecRef.current;
@@ -1453,7 +1476,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
             playerInfo.duration = info.duration;
           }
           if (typeof info.muted === 'boolean') {
-            setIsMuted(info.muted);
+            if (info.muted && !userMutedRef.current) {
+              postToYouTube({ event: 'command', func: 'unMute', args: [] });
+              setIsMuted(false);
+            } else {
+              setIsMuted(info.muted);
+            }
           }
           if (typeof info.playerState === 'number') {
             const prevState = playerInfo.playerState;
@@ -1838,6 +1866,11 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       p.pauseVideo?.();
       setIsPlaying(false);
     } else {
+      if (!userMutedRef.current) {
+        p.unMute?.();
+        p.setVolume?.(100);
+        setIsMuted(false);
+      }
       p.playVideo?.();
       setIsPlaying(true);
     }
@@ -1847,9 +1880,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     const p = playerInstanceRef.current;
     if (!p) return;
     if (isMuted) {
+      userMutedRef.current = false;
       p.unMute?.();
+      p.setVolume?.(100);
       setIsMuted(false);
     } else {
+      userMutedRef.current = true;
       p.mute?.();
       setIsMuted(true);
     }
@@ -2231,6 +2267,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}
               deletingAds={deletingAds}
               initialBrand={initialBrand}
+              isVideoPlaying={isPlaying}
             />
           )}
 
@@ -2314,6 +2351,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}
               deletingAds={deletingAds}
               initialBrand={initialBrand}
+              isVideoPlaying={isPlaying}
             />
           </div>
         )}

@@ -16,6 +16,7 @@ import {
   Trash2,
   Square,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { formatNumber } from '../data/mockData';
 
 function estimateTwoLineBrandCount(
@@ -135,6 +136,7 @@ interface VideoAdsPanelProps {
   onDeleteAds?: () => void;
   deletingAds?: boolean;
   initialBrand?: string;
+  isVideoPlaying?: boolean;
 }
 
 function normalizeAdBrandText(value: string): string {
@@ -222,11 +224,13 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   onDeleteAds,
   deletingAds = false,
   initialBrand,
+  isVideoPlaying = false,
 }) => {
   const [selectedBrand, setSelectedBrand] = useState<string>('ALL');
   const [showAllBrandTags, setShowAllBrandTags] = useState<boolean>(false);
   const [brandRowWidth, setBrandRowWidth] = useState<number>(480);
   const [collapsedBrandLimit, setCollapsedBrandLimit] = useState<number>(6);
+  const [hasUserTriggeredSeek, setHasUserTriggeredSeek] = useState<boolean>(false);
   const brandTagsContainerRef = useRef<HTMLDivElement | null>(null);
   const adsListContainerRef = useRef<HTMLDivElement | null>(null);
   const initialMatchedAdRef = useRef<HTMLDivElement | null>(null);
@@ -240,8 +244,9 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
   useEffect(() => {
     setShowAllBrandTags(false);
+    setHasUserTriggeredSeek(false);
     scrolledInitialBrandKeyRef.current = '';
-  }, [videoId]);
+  }, [videoId, initialBrand]);
 
   const brandCounts = useMemo(() => {
     if (!analysis?.ads) return [];
@@ -758,6 +763,12 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
               audience?.viewers !== null && audience?.viewers !== undefined;
 
             const canSeekCard = Boolean(onSeekToSecond) && !isEditingBrand;
+            const shouldAnimateInitialTimestamp = Boolean(
+              initialBrand &&
+                initialMatchedAdId === ad.id &&
+                !hasUserTriggeredSeek &&
+                !isVideoPlaying
+            );
 
             return (
               <div
@@ -780,6 +791,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                     ? (e) => {
                         const target = e.target as HTMLElement | null;
                         if (target?.closest('button, a, input, textarea')) return;
+                        setHasUserTriggeredSeek(true);
                         onSeekToSecond?.(ad.start_sec);
                       }
                     : undefined
@@ -790,6 +802,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                         if (e.target !== e.currentTarget) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
+                          setHasUserTriggeredSeek(true);
                           onSeekToSecond?.(ad.start_sec);
                         }
                       }
@@ -854,17 +867,39 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                               </button>
                             </>
                           )}
-                          <span
-                            className={`inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded transition-colors tabular-nums whitespace-nowrap ${
-                              isActive
-                                ? 'bg-amber-500 text-gray-950'
-                                : isDark
-                                ? 'bg-amber-500/20 group-hover/adcard:bg-amber-500/35 text-amber-200 border border-amber-400/30'
-                                : 'bg-amber-100 group-hover/adcard:bg-amber-200 text-black border border-amber-300'
-                            }`}
-                          >
-                            <Play className="w-2.5 h-2.5 fill-current" />
-                            <span>{formatOffsetTime(ad.start_sec)}</span>
+                          <span className="relative inline-flex items-center">
+                            {shouldAnimateInitialTimestamp && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute -inset-0.5 rounded bg-amber-400/55 animate-ping"
+                              />
+                            )}
+                            <motion.span
+                              animate={
+                                shouldAnimateInitialTimestamp
+                                  ? { scale: [1, 1.07, 1] }
+                                  : { scale: 1 }
+                              }
+                              transition={
+                                shouldAnimateInitialTimestamp
+                                  ? { duration: 1.5, repeat: Infinity, ease: 'easeInOut' }
+                                  : { duration: 0.15 }
+                              }
+                              className={`relative inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded transition-colors tabular-nums whitespace-nowrap ${
+                                isActive
+                                  ? 'bg-amber-500 text-gray-950 shadow-xs'
+                                  : isDark
+                                  ? 'bg-amber-500/20 group-hover/adcard:bg-amber-500/35 text-amber-200 border border-amber-400/30'
+                                  : 'bg-amber-100 group-hover/adcard:bg-amber-200 text-black border border-amber-300'
+                              }`}
+                            >
+                              <Play
+                                className={`w-2.5 h-2.5 fill-current ${
+                                  shouldAnimateInitialTimestamp ? 'animate-pulse' : ''
+                                }`}
+                              />
+                              <span>{formatOffsetTime(ad.start_sec)}</span>
+                            </motion.span>
                           </span>
                           {onAdjustAdTimestamp && (
                             <>
