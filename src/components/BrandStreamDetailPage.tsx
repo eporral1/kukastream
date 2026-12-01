@@ -129,7 +129,6 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
     updateSeoMeta({
       title: `${SITE_NAME} - Brands · ${chLabel}: ${title}`,
       description: `Auditoría de ${detail.ads_analysis?.total_ads || 0} anuncios en "${title}" (${chLabel}) con promedio de ${formatNumber(detail.stream.avg_viewers || 0)} espectadores.`,
-      ...(detail.channel?.thumb ? { faviconUrl: detail.channel.thumb } : {}),
     });
   }, [detail]);
 

@@ -14,6 +14,7 @@ import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
+import { buildChannelFixedDescription } from '../utils/channelSeo';
 
 interface ChannelDetailPageProps {
   channel: Channel;
@@ -155,19 +156,25 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
     []
   );
 
+  const channelFixedDescription = useMemo(() => {
+    const label = channel?.channel_name || channel?.channel || 'Canal';
+    const emissionTitles = [
+      liveStream?.video_title,
+      ...pastStreams.map((s) => s.video_title),
+    ];
+    return buildChannelFixedDescription({
+      channelName: label,
+      emissionTitles,
+    });
+  }, [channel?.channel_name, channel?.channel, liveStream?.video_title, pastStreams]);
+
   useEffect(() => {
     const label = channel?.channel_name || channel?.channel || 'Canal';
-    const currentEmission = liveStream?.video_title || pastStreams[0]?.video_title;
-    const descBase = (channel?.description || '').replace(/\s+/g, ' ').trim();
-    const desc = currentEmission
-      ? `Transmitiendo / Última emisión: "${currentEmission}". ${descBase}`
-      : descBase;
     updateSeoMeta({
       title: `${SITE_NAME} - ${label}`,
-      ...(desc ? { description: desc } : {}),
-      ...(channel?.thumb ? { faviconUrl: channel.thumb } : {}),
+      description: channelFixedDescription,
     });
-  }, [channel?.channel_name, channel?.channel, channel?.description, channel?.thumb, liveStream?.video_title, pastStreams]);
+  }, [channel?.channel_name, channel?.channel, channelFixedDescription]);
 
   const tryFetchChannel = React.useCallback(async (channelIdentifier: string, adminMode: boolean) => {
     const fetchKey = `${channelIdentifier}::${adminMode ? 'admin' : 'public'}`;
@@ -190,21 +197,6 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
         const data = await res.json().catch(() => null);
         
         if (res.ok && data?.success) {
-          if (data.channel) {
-            setChannel(data.channel);
-            const label = data.channel.channel_name || data.channel.channel || 'Canal';
-            const desc = (data.channel.description || '').replace(/\s+/g, ' ').trim();
-            updateSeoMeta({
-              title: `${SITE_NAME} - ${label}`,
-              ...(desc ? { description: desc } : {}),
-              ...(data.channel.thumb ? { faviconUrl: data.channel.thumb } : {}),
-            });
-            trackEvent('view_channel_detail', {
-              channel: data.channel.channel,
-              channel_name: data.channel.channel_name,
-              is_live: Boolean(data.live?.live === 'live'),
-            });
-          }
           const liveData = data.live;
           const activeLive =
             liveData?.live === 'live' &&
@@ -217,6 +209,27 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
               !isStreamTitleBlocked(s.video_title) &&
               (isOctober2026OrLater(s.scrape_date) || isOctober2026OrLater(s.start_date))
           );
+
+          if (data.channel) {
+            setChannel(data.channel);
+            const label = data.channel.channel_name || data.channel.channel || 'Canal';
+            const desc = buildChannelFixedDescription({
+              channelName: label,
+              emissionTitles: [
+                activeLive?.video_title,
+                ...streamList.map((s) => s.video_title),
+              ],
+            });
+            updateSeoMeta({
+              title: `${SITE_NAME} - ${label}`,
+              description: desc,
+            });
+            trackEvent('view_channel_detail', {
+              channel: data.channel.channel,
+              channel_name: data.channel.channel_name,
+              is_live: Boolean(data.live?.live === 'live'),
+            });
+          }
           setLiveStream(activeLive);
           setPastStreams(streamList);
           setHeatmapData(data.hour_day_data || []);
@@ -353,7 +366,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                   ) : null}
                 </div>
                 <p className="text-sm text-gray-600 max-w-2xl leading-relaxed mb-3">
-                  {channel.description}
+                  {channelFixedDescription}
                 </p>
                 <div className="flex items-center gap-3 flex-wrap">
                   <a

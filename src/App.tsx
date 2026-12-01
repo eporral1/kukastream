@@ -23,6 +23,7 @@ import { initAnalytics, trackPageView, trackEvent, updateSeoMeta } from './utils
 import { calculateStreamEngagement } from './utils/engagement';
 import { isStreamTitleBlocked } from './config/streamFilters';
 import { formatNumber } from './data/mockData';
+import { buildChannelFixedDescription } from './utils/channelSeo';
 
 export interface InitialPrerenderData {
   streams?: Stream[];
@@ -463,16 +464,28 @@ export default function App({ initialData }: AppProps) {
       if (names.length > 0) {
         routeDesc = names.join(', ');
       }
-    } else if (isChannelDetail && currentChannel?.description) {
-      routeDesc = currentChannel.description.replace(/\s+/g, ' ').trim();
+    } else if (isChannelDetail && currentChannel) {
+      const chHandle = (currentChannel.channel || '').toLowerCase();
+      const chId = (currentChannel.channel_id || '').toLowerCase();
+      const matchingTitles = [...streams, ...recentStreams]
+        .filter((s) => {
+          const sCh = (s.channel || '').toLowerCase();
+          const sId = (s.channel_id || '').toLowerCase();
+          return (chHandle && sCh === chHandle) || (chId && sId === chId);
+        })
+        .map((s) => s.video_title);
+      routeDesc = buildChannelFixedDescription({
+        channelName: currentChannel.channel_name || currentChannel.channel || 'Canal',
+        emissionTitles: matchingTitles,
+      });
     }
 
     trackPageView(
       currentPath,
-      isChannelDetail && !currentChannel?.description ? undefined : currentChannel?.channel_name,
+      isChannelDetail && !currentChannel ? undefined : currentChannel?.channel_name,
       routeDesc
     );
-  }, [currentPath, currentChannel?.channel_name, currentChannel?.description, isChannelDetail, channelsList]);
+  }, [currentPath, currentChannel, isChannelDetail, channelsList, streams, recentStreams]);
 
   // Update /ranking meta description with visible channel names and broadcast titles
   useEffect(() => {

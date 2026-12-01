@@ -2,6 +2,7 @@ import { executeQuery, getPool, getCachedResponse, setCachedResponse } from './s
 import { SITE_NAME } from '../config/site.ts';
 import { listMeasuredBrandStreams, getBrandStreamDetail } from './serverBrands.ts';
 import { isStreamTitleBlocked, getBlockedTitleSqlClause } from '../config/streamFilters.ts';
+import { buildChannelFixedDescription } from './channelSeo.ts';
 
 export interface SitemapChannelEntry {
   channel: string;
@@ -438,23 +439,29 @@ export async function resolveRouteSeoMeta(
     const label = String(ch?.channel_name || ch?.channel || withoutAt).trim();
     const handle = String(ch?.channel || withAt).trim();
 
-    let latestEmissionTitle = '';
+    const emissionTitles: string[] = [];
     if (p && (ch?.channel_id || handle)) {
       try {
-        const liveCheck = await p.query(
-          `SELECT video_title FROM public.live WHERE (channel_id = $1 OR channel_id = $2) AND live = 'live' ORDER BY scrape_date DESC LIMIT 1`,
+        const emissionsRes = await p.query(
+          `SELECT DISTINCT ON (video_title) video_title, live, scrape_date
+           FROM public.live
+           WHERE (channel_id = $1 OR channel_id = $2)
+             AND video_title IS NOT NULL
+             AND TRIM(video_title) <> ''
+           ORDER BY video_title, (live = 'live') DESC, scrape_date DESC
+           LIMIT 20`,
           [ch?.channel_id, handle]
         );
-        if (liveCheck.rows?.[0]?.video_title) {
-          latestEmissionTitle = `Transmitiendo: "${liveCheck.rows[0].video_title}"`;
-        } else {
-          const pastCheck = await p.query(
-            `SELECT video_title FROM public.live WHERE (channel_id = $1 OR channel_id = $2) ORDER BY scrape_date DESC LIMIT 1`,
-            [ch?.channel_id, handle]
-          );
-          if (pastCheck.rows?.[0]?.video_title) {
-            latestEmissionTitle = `Última emisión: "${pastCheck.rows[0].video_title}"`;
-          }
+        const sortedRows = (emissionsRes.rows || [])
+          .filter((r: any) => !isStreamTitleBlocked(r.video_title))
+          .sort((a: any, b: any) => {
+            const aLive = a.live === 'live' ? 1 : 0;
+            const bLive = b.live === 'live' ? 1 : 0;
+            if (aLive !== bLive) return bLive - aLive;
+            return new Date(b.scrape_date || 0).getTime() - new Date(a.scrape_date || 0).getTime();
+          });
+        for (const r of sortedRows) {
+          if (r.video_title) emissionTitles.push(String(r.video_title));
         }
       } catch {
         // ignore
@@ -462,10 +469,10 @@ export async function resolveRouteSeoMeta(
     }
 
     const rawDesc = String(ch?.description || '').replace(/\s+/g, ' ').trim();
-    const baseDesc =
-      rawDesc ||
-      `Métricas en vivo, audiencia en tiempo real, emisiones recientes, superchats y estadísticas de ${label} (${handle}) en ${SITE_NAME}.`;
-    const description = latestEmissionTitle ? `${latestEmissionTitle}. ${baseDesc}` : baseDesc;
+    const description = buildChannelFixedDescription({
+      channelName: label,
+      emissionTitles,
+    });
     const title = `${SITE_NAME} - ${label}`;
     const ogImage = ch?.thumb && String(ch.thumb).startsWith('http') ? String(ch.thumb) : undefined;
 
@@ -1127,12 +1134,6 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
       /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
       () => `<meta name="twitter:image" content="${escapedImg}" />`
     );
-    const faviconTag = `<link rel="icon" href="${escapedImg}" />\n    <link rel="shortcut icon" href="${escapedImg}" />`;
-    if (/<link\s+rel="icon"/i.test(out)) {
-      out = out.replace(/<link\s+rel="icon"[^>]*\/?>/i, () => `<link rel="icon" href="${escapedImg}" />`);
-    } else {
-      out = out.replace('</head>', () => `    ${faviconTag}\n  </head>`);
-    }
   }
 
   if (seo.canonicalUrl) {
