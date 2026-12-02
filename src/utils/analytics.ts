@@ -88,6 +88,9 @@ export function getSectionTitle(pathname: string, channelName?: string): { title
   if (cleanPath === '/brands') {
     return { title: `${SITE_NAME} - Brands & Auditoría de Pauta en Streaming`, section: 'Home' };
   }
+  if (cleanPath === '/brands/ranking') {
+    return { title: `${SITE_NAME} - Ranking de Marcas y PNTs`, section: 'Brands Ranking' };
+  }
   if (cleanPath.startsWith('/brands/')) {
     return { title: `${SITE_NAME} - Brands · Emisión Auditada`, section: 'Brands Detalle' };
   }

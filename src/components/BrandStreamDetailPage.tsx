@@ -20,6 +20,7 @@ import { StreamCommentsModal } from './StreamCommentsModal';
 import { VideoAdsAnalysis } from './VideoAdsPanel';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
+import { hasChannelAdminToken } from '../utils/channelAdminToken';
 
 interface BrandStreamDetailResponse {
   stream_key: string;
@@ -92,6 +93,14 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isCommentsOpen, setIsCommentsOpen] = useState<boolean>(false);
+  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+
+  useEffect(() => {
+    const syncToken = () => setIsAdminMode(hasChannelAdminToken());
+    syncToken();
+    window.addEventListener('popstate', syncToken);
+    return () => window.removeEventListener('popstate', syncToken);
+  }, []);
 
   const fetchDetail = useCallback(async () => {
     setIsLoading(true);
@@ -403,11 +412,14 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               timelinePoints={audienceTimeline}
               defaultShowAdsPanel={true}
               initialAdsAnalysis={detail.ads_analysis}
-              hideClockAdjustment={true}
+              hideClockAdjustment={!isAdminMode}
               separateLightAdsPanel={true}
               sideBySideAdsLayout={true}
               alwaysShowAdsPanel={true}
-              hideReanalyze={true}
+              hideReanalyze={!isAdminMode}
+              allowAnalyzeAds={isAdminMode}
+              allowAdTimestampAdjust={isAdminMode}
+              allowDeleteAds={isAdminMode}
               hideSubtitles={true}
               hideTranscriptButton={true}
               minimalPlayerUi={true}

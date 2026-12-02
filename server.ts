@@ -20,6 +20,7 @@ import { calculateChannelEngagement, calculateStreamEngagement } from './src/uti
 import { getVideoCaptions } from './src/utils/serverVideoCaptions.ts';
 import {
   detectVideoAds,
+  detectVideoFrameAds,
   cancelVideoAdsAnalysis,
   getCachedVideoAds,
   updateVideoAdsClockOffset,
@@ -30,6 +31,7 @@ import {
 import {
   listMeasuredBrandStreams,
   getBrandStreamDetail,
+  getBrandsRanking,
 } from './src/utils/serverBrands.ts';
 
 dotenv.config();
@@ -4058,8 +4060,29 @@ const detectAdsHandler = async (req: Request, res: Response) => {
     sourceParams.save_offset === '1' ||
     sourceParams.save_offset === 'true' ||
     sourceParams.save_offset === true;
+  const durationSecRaw = sourceParams.duration_sec;
+  const durationSec =
+    durationSecRaw !== undefined && durationSecRaw !== null && durationSecRaw !== ''
+      ? Number(durationSecRaw)
+      : undefined;
 
   try {
+    if (sourceParams.action === 'analyze_frames') {
+      const result = await detectVideoFrameAds({
+        video_id: videoId,
+        start_date: startDate,
+        end_date: endDate,
+        duration_sec: durationSec,
+        video_title: videoTitle,
+        clock_offset_sec: clockOffsetSec,
+      });
+      res.json({
+        success: true,
+        ...result,
+      });
+      return;
+    }
+
     const result = await detectVideoAds({
       video_id: videoId,
       force,
@@ -4103,13 +4126,23 @@ const brandsHandler = async (req: Request, res: Response) => {
 
   const p = getPool();
   if (!p) {
-    res.json({ success: false, error: 'DB not connected.', streams: [] });
+    res.json({ success: false, error: 'DB not connected.', streams: [], brands: [] });
     return;
   }
 
+  const view = String(req.query?.view || '').trim().toLowerCase();
   const key = String(req.params?.key || req.query?.key || '').trim();
 
   try {
+    if (view === 'ranking' || key.toLowerCase() === 'ranking') {
+      const ranking = await getBrandsRanking();
+      res.json({
+        success: true,
+        ...ranking,
+      });
+      return;
+    }
+
     if (key) {
       const detail = await getBrandStreamDetail(key);
       if (!detail) {

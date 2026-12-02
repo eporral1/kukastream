@@ -15,6 +15,8 @@ import {
   X,
   Trash2,
   Square,
+  ScanSearch,
+  Film,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { formatNumber } from '../data/mockData';
@@ -81,13 +83,14 @@ export interface DetectedAdItem {
   id: string;
   brand: string;
   category: string;
-  ad_type: 'PNT' | 'Spot / Tanda' | 'Auspicio' | 'Mención / Chivo';
+  ad_type: 'PNT' | 'Spot / Tanda' | 'Auspicio' | 'Mención / Chivo' | 'Banner / Zócalo';
   start_sec: number;
   end_sec: number;
   duration_sec: number;
   excerpt: string;
   confidence: 'alta' | 'media';
   clock_offset_sec?: number;
+  source?: 'transcript' | 'video_frames';
 }
 
 export interface VideoAdsAnalysis {
@@ -121,6 +124,9 @@ interface VideoAdsPanelProps {
   error: string | null;
   activeTimeSec?: number;
   onAnalyze: (force?: boolean) => void;
+  onAnalyzeFrames?: () => void;
+  frameAnalyzing?: boolean;
+  frameNotice?: string | null;
   onStopAnalyze?: () => void;
   onSeekToSecond?: (sec: number) => void;
   getAudienceAtSecond?: (sec: number, extraClockOffsetSec?: number) => AdAudienceSnapshot | null;
@@ -209,6 +215,9 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   error,
   activeTimeSec,
   onAnalyze,
+  onAnalyzeFrames,
+  frameAnalyzing = false,
+  frameNotice = null,
   onStopAnalyze,
   onSeekToSecond,
   getAudienceAtSecond,
@@ -382,6 +391,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   const getAdTypeStyle = (adType: DetectedAdItem['ad_type']) => {
     if (isDark) {
       switch (adType) {
+        case 'Banner / Zócalo':
+          return 'bg-indigo-500/20 text-indigo-200 border-indigo-400/30';
         case 'Spot / Tanda':
           return 'bg-purple-500/20 text-purple-200 border-purple-400/30';
         case 'Auspicio':
@@ -393,6 +404,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
       }
     }
     switch (adType) {
+      case 'Banner / Zócalo':
+        return 'bg-indigo-100 text-indigo-800 border-indigo-200';
       case 'Spot / Tanda':
         return 'bg-purple-100 text-purple-800 border-purple-200';
       case 'Auspicio':
@@ -404,8 +417,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
     }
   };
 
-  // Loading state
-  if (loading) {
+  // Loading state (full screen only when no existing ads list is displayed yet)
+  if (loading || (frameAnalyzing && !analysis)) {
     return (
       <div
         className={`px-4 py-8 flex flex-col items-center justify-center text-center gap-3 ${
@@ -415,10 +428,14 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
         <RefreshCw className={`w-6 h-6 animate-spin ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
         <div className="space-y-1">
           <p className={`text-sm font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>
-            Analizando subtítulos para detectar anuncios y PNTs...
+            {frameAnalyzing
+              ? 'Analizando frames de video para detectar banners y zócalos...'
+              : 'Analizando subtítulos para detectar anuncios y PNTs...'}
           </p>
           <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Escaneando menciones comerciales, auspicios, tandas y códigos promocionales en el transcript de YouTube.
+            {frameAnalyzing
+              ? 'Inspeccionando cuadros de video en busca de zócalos inferiores, placas y banners comerciales en pantalla.'
+              : 'Escaneando menciones comerciales, auspicios, tandas y códigos promocionales en el transcript de YouTube.'}
           </p>
         </div>
         {onStopAnalyze && (
@@ -440,8 +457,8 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
     );
   }
 
-  // Error state
-  if (error) {
+  // Error state (full screen only when no existing ads analysis is loaded)
+  if (error && !analysis) {
     return (
       <div
         className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -455,18 +472,34 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           <span>{error}</span>
         </div>
         {!hideReanalyze && (
-          <button
-            type="button"
-            onClick={() => onAnalyze(true)}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0 cursor-pointer transition-colors ${
-              isDark
-                ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700'
-                : 'bg-white hover:bg-rose-100 text-rose-700 border border-rose-300'
-            }`}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Reintentar</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onAnalyze(true)}
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                isDark
+                  ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700'
+                  : 'bg-white hover:bg-rose-100 text-rose-700 border border-rose-300'
+              }`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reintentar</span>
+            </button>
+            {onAnalyzeFrames && (
+              <button
+                type="button"
+                onClick={onAnalyzeFrames}
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                  isDark
+                    ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300'
+                }`}
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>Analizar frames</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -498,14 +531,31 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           </p>
         </div>
         {!hideReanalyze && (
-          <button
-            type="button"
-            onClick={() => onAnalyze(false)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-gray-950 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Analizar anuncios ahora</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => onAnalyze(false)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-gray-950 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Analizar anuncios ahora</span>
+            </button>
+            {onAnalyzeFrames && (
+              <button
+                type="button"
+                onClick={onAnalyzeFrames}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+                }`}
+                title="Analizar frames de video buscando zócalos y banners en pantalla"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>Analizar banners (video)</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -587,6 +637,30 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
         {(!hideReanalyze || onDeleteAds) && (
           <div className="flex items-center gap-2 flex-wrap">
+            {!hideReanalyze && onAnalyzeFrames && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmingDelete(false);
+                  onAnalyzeFrames();
+                }}
+                disabled={deletingAds || frameAnalyzing}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded border transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                  isDark
+                    ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+                }`}
+                title="Analizar frames del video para detectar banners / zócalos en pantalla y sumarlos a la lista sin borrar los anuncios del transcript"
+              >
+                {frameAnalyzing ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : (
+                  <ScanSearch className="w-3 h-3" />
+                )}
+                <span>{frameAnalyzing ? 'Analizando frames...' : 'Analizar banners (video)'}</span>
+              </button>
+            )}
+
             {!hideReanalyze && (
               <button
                 type="button"
@@ -594,7 +668,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                   setConfirmingDelete(false);
                   onAnalyze(true);
                 }}
-                disabled={deletingAds}
+                disabled={deletingAds || frameAnalyzing}
                 className={`inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded border transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                   isDark
                     ? 'bg-gray-800 hover:bg-gray-700 text-gray-200 border-gray-700'
@@ -658,6 +732,64 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Non-destructive Frame Analysis Progress or Completion Notice */}
+      {frameAnalyzing && (
+        <div
+          className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
+            isDark
+              ? 'bg-indigo-950/60 border-b border-indigo-400/20 text-indigo-200'
+              : 'mt-3 bg-indigo-50 border border-indigo-200 rounded-lg text-indigo-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0 text-indigo-500" />
+            <span>
+              Analizando frames del video en busca de banners y zócalos inferiores (conservando los anuncios detectados de la transcripción)...
+            </span>
+          </div>
+          {onStopAnalyze && (
+            <button
+              type="button"
+              onClick={onStopAnalyze}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold border transition-colors cursor-pointer ${
+                isDark
+                  ? 'bg-rose-950/70 hover:bg-rose-900 text-rose-200 border-rose-500/40'
+                  : 'bg-white hover:bg-red-50 text-red-700 border-red-300'
+              }`}
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>Detener</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {!frameAnalyzing && error && (
+        <div
+          className={`px-3.5 py-2 flex items-center gap-2 text-xs shrink-0 ${
+            isDark
+              ? 'bg-rose-950/60 border-b border-rose-400/20 text-rose-200'
+              : 'mt-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800'
+          }`}
+        >
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {!frameAnalyzing && frameNotice && (
+        <div
+          className={`px-3.5 py-2 flex items-center gap-2 text-xs shrink-0 ${
+            isDark
+              ? 'bg-emerald-950/50 border-b border-emerald-400/20 text-emerald-200'
+              : 'mt-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900'
+          }`}
+        >
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+          <span>{frameNotice}</span>
+        </div>
+      )}
 
       {/* Brand Filter Row (capped at 2 lines when collapsed, with "Ver más" toggle) */}
       {brandCounts.length > 1 && (
@@ -1041,6 +1173,20 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                       >
                         {ad.ad_type}
                       </span>
+
+                      {(ad.source === 'video_frames' || String(ad.id || '').startsWith('frame-')) && (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                            isDark
+                              ? 'bg-indigo-500/15 text-indigo-200 border-indigo-400/30'
+                              : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          }`}
+                          title="Detectado visualmente en frames del video (banner / zócalo en pantalla)"
+                        >
+                          <Film className="w-2.5 h-2.5" />
+                          <span>En pantalla</span>
+                        </span>
+                      )}
 
                       {/* Category */}
                       <span

@@ -188,7 +188,7 @@ function buildJsonLd(data: InitialPrerenderData): string {
       {
         '@type': 'WebSite',
         name: SITE_NAME,
-        alternateName: 'StreamData Argentina',
+        alternateName: 'StreamingArgy Argentina',
         description:
           'Ranking en vivo, métricas de audiencia en tiempo real, superchats y estadísticas de canales de streaming en Argentina.',
         inLanguage: 'es-AR',

@@ -60,7 +60,8 @@ interface StreamVideoWithCaptionsProps {
   initialSeekSec?: number;
   transcribeTriggerSeq?: number;
   stopAdsTriggerSeq?: number;
-  onAdsStateChange?: (state: { count: number | null; loading: boolean }) => void;
+  analyzeFramesTriggerSeq?: number;
+  onAdsStateChange?: (state: { count: number | null; loading: boolean; frameAnalyzing?: boolean }) => void;
   onCaptionsStateChange?: (state: {
     status: CaptionDownloadStatus;
     count: number;
@@ -365,6 +366,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   initialSeekSec,
   transcribeTriggerSeq = 0,
   stopAdsTriggerSeq = 0,
+  analyzeFramesTriggerSeq = 0,
   onAdsStateChange,
   onCaptionsStateChange,
 }) => {
@@ -429,6 +431,8 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const [showAdsPanel, setShowAdsPanel] = useState<boolean>(defaultShowAdsPanel);
   const [adsAnalysis, setAdsAnalysis] = useState<VideoAdsAnalysis | null>(initialAdsAnalysis);
   const [adsLoading, setAdsLoading] = useState<boolean>(false);
+  const [frameAnalyzing, setFrameAnalyzing] = useState<boolean>(false);
+  const [frameNotice, setFrameNotice] = useState<string | null>(null);
   const [adsError, setAdsError] = useState<string | null>(null);
   const [deletingAds, setDeletingAds] = useState<boolean>(false);
 
@@ -806,6 +810,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       adsAbortControllerRef.current = null;
     }
     setAdsLoading(false);
+    setFrameAnalyzing(false);
     setAdsError(null);
     if (!adsAnalysisRef.current) {
       setShowAdsPanel(false);
@@ -908,6 +913,81 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     ]
   );
 
+  const handleAnalyzeVideoFrames = useCallback(async () => {
+    if (!videoId || adsLoading || frameAnalyzing || !allowAnalyzeAds) return;
+    if (adsAbortControllerRef.current) {
+      adsAbortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    adsAbortControllerRef.current = controller;
+    setFrameAnalyzing(true);
+    setFrameNotice(null);
+    setAdsError(null);
+    setShowAdsPanel(true);
+
+    let resolvedDuration = videoDuration;
+    const p = playerInstanceRef.current;
+    if (
+      (!resolvedDuration || resolvedDuration <= 0) &&
+      isPlayerReadyRef.current &&
+      p &&
+      typeof p.getDuration === 'function'
+    ) {
+      try {
+        const d = Number(p.getDuration() || 0);
+        if (d > 0) resolvedDuration = d;
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      const res = await fetch('/api/detect-ads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-App-Client': 'streamingargy',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          video_id: videoId,
+          action: 'analyze_frames',
+          start_date: startDate || null,
+          end_date: endDate || null,
+          duration_sec: resolvedDuration > 0 ? Math.round(resolvedDuration) : null,
+          video_title: videoTitle || undefined,
+          clock_offset_sec: clockOffsetSec,
+        }),
+      });
+      if (controller.signal.aborted) return;
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || data?.cancelled) return;
+      if (res.ok && data?.success) {
+        adsAnalysisRef.current = data as VideoAdsAnalysis;
+        setAdsAnalysis(data as VideoAdsAnalysis);
+        const added = Number(data.added_frame_ads_count || 0);
+        const modelSuffix = data.model ? ` [${data.model}]` : '';
+        setFrameNotice(
+          added > 0
+            ? `Se sumaron ${added} ${added === 1 ? 'anuncio visual' : 'anuncios visuales'} en pantalla${modelSuffix} (conservando los anuncios de la transcripción).`
+            : `Frames analizados${modelSuffix}: no se encontraron nuevos banners o zócalos fuera de los ya registrados.`
+        );
+      } else {
+        setAdsError(data?.error || 'No se pudieron analizar los frames de video.');
+      }
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === 'AbortError') {
+        return;
+      }
+      setAdsError(err?.message || 'Error de conexión al analizar frames del video.');
+    } finally {
+      if (adsAbortControllerRef.current === controller) {
+        adsAbortControllerRef.current = null;
+        setFrameAnalyzing(false);
+      }
+    }
+  }, [videoId, adsLoading, frameAnalyzing, allowAnalyzeAds, videoDuration, startDate, endDate, videoTitle, clockOffsetSec]);
+
   // Delete ad measurement from public.video_ads_cache so it no longer appears in /brands
   const handleDeleteAds = useCallback(async () => {
     if (!videoId || deletingAds) return;
@@ -938,9 +1018,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   useEffect(() => {
     onAdsStateChangeRef.current?.({
       count: adsAnalysis ? adsAnalysis.total_ads : null,
-      loading: adsLoading,
+      loading: adsLoading || frameAnalyzing,
+      frameAnalyzing,
     });
-  }, [adsAnalysis, adsLoading]);
+  }, [adsAnalysis, adsLoading, frameAnalyzing]);
 
   // Report captions / transcription status upward for external admin toolbar button
   useEffect(() => {
@@ -957,10 +1038,10 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   useEffect(() => {
     const wasVisible = prevAdsVisibleRef.current;
     prevAdsVisibleRef.current = isAdsVisible;
-    if (!wasVisible && isAdsVisible && !adsAnalysis && !adsLoading && allowAnalyzeAds) {
+    if (!wasVisible && isAdsVisible && !adsAnalysis && !adsLoading && !frameAnalyzing && allowAnalyzeAds && analyzeFramesTriggerSeq === lastAnalyzeFramesSeqRef.current) {
       handleAnalyzeAds(false);
     }
-  }, [isAdsVisible, adsAnalysis, adsLoading, allowAnalyzeAds, handleAnalyzeAds]);
+  }, [isAdsVisible, adsAnalysis, adsLoading, frameAnalyzing, allowAnalyzeAds, analyzeFramesTriggerSeq, handleAnalyzeAds]);
 
   // Handle explicit transcription trigger from parent admin toolbar button
   const lastTranscribeSeqRef = useRef<number>(transcribeTriggerSeq);
@@ -991,6 +1072,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     onRequestShowVideo,
     triggerFullCaptionDownloadOnce,
   ]);
+
+  // Handle explicit frame banner analysis trigger from parent admin toolbar button
+  const lastAnalyzeFramesSeqRef = useRef<number>(analyzeFramesTriggerSeq);
+  useEffect(() => {
+    if (analyzeFramesTriggerSeq === lastAnalyzeFramesSeqRef.current) return;
+    lastAnalyzeFramesSeqRef.current = analyzeFramesTriggerSeq;
+    if (analyzeFramesTriggerSeq <= 0 || !allowAnalyzeAds) return;
+    handleAnalyzeVideoFrames();
+  }, [analyzeFramesTriggerSeq, allowAnalyzeAds, handleAnalyzeVideoFrames]);
 
   // Handle explicit stop ad analysis trigger from parent admin toolbar button
   const lastStopAdsSeqRef = useRef<number>(stopAdsTriggerSeq);
@@ -2255,6 +2345,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               error={adsError}
               activeTimeSec={currentTime}
               onAnalyze={(force) => handleAnalyzeAds(Boolean(force))}
+              onAnalyzeFrames={allowAnalyzeAds ? handleAnalyzeVideoFrames : undefined}
+              frameAnalyzing={frameAnalyzing}
+              frameNotice={frameNotice}
               onStopAnalyze={allowAnalyzeAds ? handleStopAnalyzeAds : undefined}
               onSeekToSecond={handleSeekToSecond}
               getAudienceAtSecond={computeSyncedAudienceAtTime}
@@ -2324,6 +2417,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               error={adsError}
               activeTimeSec={currentTime}
               onAnalyze={(force) => handleAnalyzeAds(Boolean(force))}
+              onAnalyzeFrames={allowAnalyzeAds ? handleAnalyzeVideoFrames : undefined}
+              frameAnalyzing={frameAnalyzing}
+              frameNotice={frameNotice}
               onStopAnalyze={allowAnalyzeAds ? handleStopAnalyzeAds : undefined}
               onSeekToSecond={(sec) => {
                 handleSeekToSecond(sec);

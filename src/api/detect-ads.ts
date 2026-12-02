@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool } from '../utils/serverDb.ts';
 import {
   detectVideoAds,
+  detectVideoFrameAds,
   cancelVideoAdsAnalysis,
   getCachedVideoAds,
   updateVideoAdsClockOffset,
@@ -191,8 +192,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     sourceParams.save_offset === '1' ||
     sourceParams.save_offset === 'true' ||
     sourceParams.save_offset === true;
+  const durationSecRaw = sourceParams.duration_sec;
+  const durationSec =
+    durationSecRaw !== undefined && durationSecRaw !== null && durationSecRaw !== ''
+      ? Number(durationSecRaw)
+      : undefined;
 
   try {
+    if (sourceParams.action === 'analyze_frames') {
+      const result = await detectVideoFrameAds({
+        video_id: videoId,
+        start_date: startDate,
+        end_date: endDate,
+        duration_sec: durationSec,
+        video_title: videoTitle,
+        clock_offset_sec: clockOffsetSec,
+      });
+
+      return res.status(200).json({
+        success: true,
+        ...result,
+      });
+    }
+
     const result = await detectVideoAds({
       video_id: videoId,
       force,

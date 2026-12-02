@@ -144,7 +144,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             email,
             subject,
             message,
-            source: process.env.SITE_NAME || 'StreamData',
+            source: process.env.SITE_NAME || 'StreamingArgy',
             created_at: new Date().toISOString(),
           }),
         });

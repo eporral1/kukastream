@@ -5,7 +5,7 @@ export const SITE_NAME =
   (typeof process !== 'undefined' && (process.env?.SITE_NAME || process.env?.VITE_SITE_NAME)) ||
   metaEnv?.VITE_SITE_NAME ||
   metaEnv?.SITE_NAME ||
-  'StreamData';
+  'StreamingArgy';
 
 // Google Analytics 4 Measurement ID (definir GA_ID en Vercel / .env o reemplazar 'G-XXXXXXXXXX')
 export const GA_MEASUREMENT_ID =

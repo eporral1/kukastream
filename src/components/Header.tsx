@@ -51,15 +51,17 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Right section: Navigation & Live indicator */}
           <div className="flex items-center space-x-4 md:space-x-6">
             {/* Nav Links */}
-            <nav className="hidden md:flex items-center space-x-3 lg:space-x-5" aria-label="Navegación principal">
+            <nav className="hidden md:flex items-center space-x-2 lg:space-x-4" aria-label="Navegación principal">
               <a
                 href="/"
                 onClick={(e) => {
                   e.preventDefault();
                   handleNav('/');
                 }}
-                className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm ${
-                  currentPath === '/' || currentPath === '/brands' || currentPath.startsWith('/brands/')
+                className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
+                  currentPath === '/' ||
+                  currentPath === '/brands' ||
+                  (currentPath.startsWith('/brands/') && currentPath !== '/brands/ranking')
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -67,12 +69,26 @@ export const Header: React.FC<HeaderProps> = ({
                 Home
               </a>
               <a
+                href="/brands/ranking"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleNav('/brands/ranking');
+                }}
+                className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
+                  currentPath === '/brands/ranking'
+                    ? 'text-blue-600 bg-blue-50 font-semibold'
+                    : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
+                }`}
+              >
+                Marcas
+              </a>
+              <a
                 href="/ranking"
                 onClick={(e) => {
                   e.preventDefault();
                   handleNav('/ranking');
                 }}
-                className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm whitespace-nowrap ${
+                className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
                   currentPath === '/ranking'
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
@@ -236,12 +252,28 @@ export const Header: React.FC<HeaderProps> = ({
                 handleNav('/');
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/' || currentPath === '/brands' || currentPath.startsWith('/brands/')
+                currentPath === '/' ||
+                currentPath === '/brands' ||
+                (currentPath.startsWith('/brands/') && currentPath !== '/brands/ranking')
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
             >
               Home
+            </a>
+            <a
+              href="/brands/ranking"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNav('/brands/ranking');
+              }}
+              className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
+                currentPath === '/brands/ranking'
+                  ? 'text-blue-600 bg-blue-50 font-semibold'
+                  : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
+              }`}
+            >
+              Marcas
             </a>
             <a
               href="/ranking"

@@ -275,7 +275,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               l.start_date,
               l.scrape_date,
               l.concurrent_viewers,
-              l.max_users,
+              l.old_viewers,
               c.channel,
               c.channel_name,
               c.thumb,
@@ -539,7 +539,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               ? new Date(meta.scrape_date).toISOString()
               : videoFirstDate,
             avg_viewers: Number(fallbackProg?.avg_viewers || vStats?.avg_viewers || meta.concurrent_viewers || 0),
-            peak_viewers: Number(fallbackProg?.peak_viewers || vStats?.peak_viewers || meta.max_users || 0),
+            peak_viewers: Number(fallbackProg?.peak_viewers || vStats?.peak_viewers || meta.old_viewers || meta.concurrent_viewers || 0),
             ads_count: allAds.length,
             unique_brands: brands,
             has_gov_ads: govAds.length > 0,
@@ -566,8 +566,8 @@ export async function listMeasuredBrandStreams(): Promise<{
         new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
       );
       const adSeconds = allAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
-      const avgViewers = Number(vStats?.avg_viewers || meta.concurrent_viewers || meta.max_users || 0);
-      const peakViewers = Number(vStats?.peak_viewers || meta.max_users || meta.concurrent_viewers || 0);
+      const avgViewers = Number(vStats?.avg_viewers || meta.concurrent_viewers || meta.old_viewers || 0);
+      const peakViewers = Number(vStats?.peak_viewers || meta.old_viewers || meta.concurrent_viewers || 0);
 
       streams.push({
         stream_key: entry.video_id,
@@ -764,11 +764,11 @@ export async function getBrandStreamDetail(
   const avgViewers =
     chartPoints.length > 0
       ? Math.round(chartPoints.reduce((s, p) => s + p.concurrent_viewers, 0) / chartPoints.length)
-      : Number(meta.concurrent_viewers || meta.max_users || 0);
+      : Number(meta.concurrent_viewers || meta.old_viewers || 0);
   const peakViewers =
     chartPoints.length > 0
       ? Math.max(...chartPoints.map((p) => p.concurrent_viewers))
-      : Number(meta.max_users || meta.concurrent_viewers || 0);
+      : Number(meta.old_viewers || meta.concurrent_viewers || 0);
   const finalLikes =
     chartPoints.length > 0
       ? Math.max(...chartPoints.map((p) => p.likes))
@@ -898,3 +898,566 @@ export async function getBrandStreamDetail(
     audience_timeline_points: isEternal && fullVideoPoints.length > 0 ? fullVideoPoints : chartPoints,
   };
 }
+
+export interface BrandAppearanceItem {
+  id: string;
+  stream_key: string;
+  video_id: string;
+  channel_id: string;
+  channel: string;
+  channel_name: string;
+  thumb: string;
+  video_title: string;
+  broadcast_date: string;
+  ad_type: string;
+  category: string;
+  excerpt: string;
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+  clock_time_label: string | null;
+  viewers_at_timestamp: number;
+  is_interpolated: boolean;
+  confidence?: string;
+}
+
+export interface BrandRankingEntry {
+  brand_key: string;
+  brand: string;
+  category: string;
+  is_gov: boolean;
+  ads_count: number;
+  videos_count: number;
+  channels_count: number;
+  avg_viewers: number;
+  peak_viewers: number;
+  total_ad_seconds: number;
+  appearances: BrandAppearanceItem[];
+}
+
+export interface BrandsRankingSummary {
+  total_brands: number;
+  total_ads: number;
+  total_videos: number;
+  avg_viewers_across_brands: number;
+}
+
+export interface BrandsRankingPayload {
+  summary: BrandsRankingSummary;
+  brands: BrandRankingEntry[];
+}
+
+function normalizeBrandGroupingKey(brand: string): string {
+  return String(brand || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatClockLabelFromMs(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+interface MinuteTimelinePoint {
+  tMs: number;
+  viewers: number;
+  video_title: string | null;
+}
+
+function interpolateViewersAtTimestamp(
+  points: MinuteTimelinePoint[],
+  targetMs: number | null,
+  fallbackViewers: number
+): { viewers: number; isInterpolated: boolean } {
+  if (!points || points.length === 0 || targetMs === null) {
+    return { viewers: Math.max(0, Math.round(fallbackViewers || 0)), isInterpolated: false };
+  }
+
+  const first = points[0];
+  const last = points[points.length - 1];
+
+  if (targetMs <= first.tMs) {
+    return { viewers: Math.max(0, Math.round(first.viewers)), isInterpolated: false };
+  }
+  if (targetMs >= last.tMs) {
+    return { viewers: Math.max(0, Math.round(last.viewers)), isInterpolated: false };
+  }
+
+  // Binary search for bracketing interval [p0, p1]
+  let lo = 0;
+  let hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].tMs <= targetMs) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const p0 = points[lo];
+  const p1 = points[hi];
+  const span = p1.tMs - p0.tMs;
+  if (span <= 0 || targetMs === p0.tMs) {
+    return { viewers: Math.max(0, Math.round(p0.viewers)), isInterpolated: false };
+  }
+  if (targetMs === p1.tMs) {
+    return { viewers: Math.max(0, Math.round(p1.viewers)), isInterpolated: false };
+  }
+
+  const ratio = (targetMs - p0.tMs) / span;
+  const interpolated = Math.round(p0.viewers + (p1.viewers - p0.viewers) * ratio);
+  return { viewers: Math.max(0, interpolated), isInterpolated: true };
+}
+
+/**
+ * Aggregates every detected brand / PNT ad across all measured videos in `public.video_ads_cache`,
+ * computing exact interpolated concurrent viewers at each detected timestamp and supporting drill-down.
+ */
+export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
+  const ok = await ensureAdsCacheTableSafe();
+  if (!ok) {
+    return {
+      summary: {
+        total_brands: 0,
+        total_ads: 0,
+        total_videos: 0,
+        avg_viewers_across_brands: 0,
+      },
+      brands: [],
+    };
+  }
+
+  const cacheRes: any = await executeQuery(
+    `SELECT video_id, result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec, updated_at
+     FROM public.video_ads_cache
+     ORDER BY updated_at DESC
+     LIMIT 500`
+  );
+
+  interface ParsedEntry {
+    video_id: string;
+    parsed: VideoAdsAnalysisResult;
+    clock_offset_sec: number;
+    updated_at: string;
+  }
+
+  const entries: ParsedEntry[] = [];
+  for (const row of cacheRes.rows || []) {
+    try {
+      const parsed = JSON.parse(row.result_json) as VideoAdsAnalysisResult;
+      if (!parsed || !Array.isArray(parsed.ads) || parsed.ads.length === 0) continue;
+      const clockOffset = Math.round(Number(row.clock_offset_sec) || 0);
+      entries.push({
+        video_id: String(row.video_id),
+        parsed: { ...parsed, clock_offset_sec: clockOffset },
+        clock_offset_sec: clockOffset,
+        updated_at: row.updated_at
+          ? new Date(row.updated_at).toISOString()
+          : parsed.analyzed_at || new Date().toISOString(),
+      });
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+
+  if (entries.length === 0) {
+    return {
+      summary: {
+        total_brands: 0,
+        total_ads: 0,
+        total_videos: 0,
+        avg_viewers_across_brands: 0,
+      },
+      brands: [],
+    };
+  }
+
+  const videoIds = entries.map((e) => e.video_id);
+
+  // 1. Channel + latest live metadata per video_id
+  const metaMap = new Map<string, any>();
+  try {
+    const liveRes: any = await executeQuery(
+      `SELECT DISTINCT ON (l.video_id)
+              l.video_id,
+              l.channel_id,
+              l.video_title,
+              l.start_date,
+              l.scrape_date,
+              l.concurrent_viewers,
+              l.old_viewers,
+              c.channel,
+              c.channel_name,
+              c.thumb,
+              c.type
+       FROM public.live l
+       JOIN public.channels c ON l.channel_id = c.channel_id
+       WHERE l.video_id = ANY($1)
+       ORDER BY l.video_id, l.scrape_date DESC`,
+      [videoIds]
+    );
+    for (const row of liveRes.rows || []) {
+      metaMap.set(String(row.video_id), row);
+    }
+  } catch (err) {
+    console.warn('[serverBrands] getBrandsRanking live lookup warning:', err);
+  }
+
+  const missingVideoIds = videoIds.filter((vid) => !metaMap.has(vid));
+  if (missingVideoIds.length > 0) {
+    try {
+      const fbRes: any = await executeQuery(
+        `SELECT DISTINCT ON (m.video_id)
+                m.video_id,
+                m.channel_id,
+                m.video_title,
+                m.scrape_date,
+                m.concurrent_viewers,
+                c.channel,
+                c.channel_name,
+                c.thumb,
+                c.type
+         FROM public.minute m
+         JOIN public.channels c ON m.channel_id = c.channel_id
+         WHERE m.video_id = ANY($1)
+         ORDER BY m.video_id, m.scrape_date DESC`,
+        [missingVideoIds]
+      );
+      for (const row of fbRes.rows || []) {
+        metaMap.set(String(row.video_id), row);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 2. Load timeline points per video_id for exact timestamp viewer interpolation & eternal show slicing
+  const pointsByVideo = new Map<string, MinuteTimelinePoint[]>();
+  try {
+    const ptsRes: any = await executeQuery(
+      `SELECT video_id, scrape_date, video_title, concurrent_viewers
+       FROM public.minute
+       WHERE video_id = ANY($1)
+       ORDER BY video_id, scrape_date ASC`,
+      [videoIds]
+    );
+    for (const row of ptsRes.rows || []) {
+      const vid = String(row.video_id);
+      const rawDate = row.scrape_date ? new Date(row.scrape_date).toISOString() : null;
+      const tMs = parseDbTimestampMs(rawDate);
+      if (tMs === null) continue;
+      const viewers = Number(row.concurrent_viewers);
+      if (isNaN(viewers)) continue;
+
+      let arr = pointsByVideo.get(vid);
+      if (!arr) {
+        arr = [];
+        pointsByVideo.set(vid, arr);
+      }
+      const pt: MinuteTimelinePoint = {
+        tMs,
+        viewers,
+        video_title: row.video_title ? String(row.video_title) : null,
+      };
+      if (arr.length > 0 && arr[arr.length - 1].tMs === tMs) {
+        arr[arr.length - 1] = pt;
+      } else {
+        arr.push(pt);
+      }
+    }
+  } catch (err) {
+    console.warn('[serverBrands] getBrandsRanking minute points warning:', err);
+  }
+
+  // Group builder per normalized brand key
+  interface BrandAccumulator {
+    brand_key: string;
+    nameVotes: Map<string, number>;
+    categoryVotes: Map<string, number>;
+    is_gov: boolean;
+    videoKeys: Set<string>;
+    channelIds: Set<string>;
+    sumViewers: number;
+    peakViewers: number;
+    totalAdSeconds: number;
+    appearances: BrandAppearanceItem[];
+  }
+
+  const brandMap = new Map<string, BrandAccumulator>();
+  const globalVideoKeys = new Set<string>();
+
+  for (const entry of entries) {
+    const meta = metaMap.get(entry.video_id);
+    if (!meta) continue;
+    if (meta.channel === '@Radio10am') continue;
+
+    const isEternal = meta.type === 'eternal';
+    const points = pointsByVideo.get(entry.video_id) || [];
+
+    // Precompute eternal program windows grouped by title_hash
+    interface EternalProgramWindow {
+      title: string;
+      title_hash: string;
+      startMs: number;
+      endMs: number;
+      avgViewers: number;
+    }
+
+    const eternalPrograms: EternalProgramWindow[] = [];
+    if (isEternal && points.length > 0) {
+      const byHash = new Map<string, { title: string; startMs: number; endMs: number; sumV: number; count: number }>();
+      for (const pt of points) {
+        if (!pt.video_title || !pt.video_title.trim() || isStreamTitleBlocked(pt.video_title)) continue;
+        const tHash = hashStreamTitle(pt.video_title);
+        const cur = byHash.get(tHash);
+        if (!cur) {
+          byHash.set(tHash, {
+            title: pt.video_title.trim(),
+            startMs: pt.tMs,
+            endMs: pt.tMs,
+            sumV: pt.viewers,
+            count: 1,
+          });
+        } else {
+          if (pt.tMs < cur.startMs) cur.startMs = pt.tMs;
+          if (pt.tMs > cur.endMs) cur.endMs = pt.tMs;
+          cur.sumV += pt.viewers;
+          cur.count += 1;
+        }
+      }
+      for (const [title_hash, item] of byHash.entries()) {
+        eternalPrograms.push({
+          title: item.title,
+          title_hash,
+          startMs: item.startMs,
+          endMs: item.endMs,
+          avgViewers: Math.round(item.sumV / Math.max(1, item.count)),
+        });
+      }
+    }
+
+    if (!isEternal && isStreamTitleBlocked(meta.video_title)) {
+      continue;
+    }
+
+    const fallbackStartDate =
+      meta.start_date
+        ? new Date(meta.start_date).toISOString()
+        : meta.scrape_date
+        ? new Date(meta.scrape_date).toISOString()
+        : entry.updated_at;
+    const videoFirstMs =
+      points.length > 0 ? points[0].tMs : parseDbTimestampMs(fallbackStartDate);
+    const videoFallbackAvgViewers =
+      points.length > 0
+        ? Math.round(points.reduce((s, p) => s + p.viewers, 0) / points.length)
+        : Number(meta.concurrent_viewers || meta.old_viewers || 0);
+
+    const channelId = String(meta.channel_id || '');
+    const channelHandle = String(meta.channel || '');
+    const channelName = String(meta.channel_name || meta.channel || 'Canal');
+    const thumb = String(
+      meta.thumb || `https://i.ytimg.com/vi/${entry.video_id}/hqdefault.jpg`
+    );
+
+    const ads = Array.isArray(entry.parsed.ads) ? entry.parsed.ads : [];
+    for (let i = 0; i < ads.length; i++) {
+      const ad = ads[i];
+      const rawBrand = String(ad?.brand || '').trim();
+      if (!rawBrand || rawBrand === 'Anunciante / PNT detectado') continue;
+
+      const brandKey = normalizeBrandGroupingKey(rawBrand);
+      if (!brandKey) continue;
+
+      const startSec = Math.max(0, Number(ad.start_sec) || 0);
+      const endSec = Math.max(startSec, Number(ad.end_sec) || startSec);
+      const durationSec = Math.max(1, Math.round(Number(ad.duration_sec) || endSec - startSec || 1));
+
+      const effectiveOffsetSec =
+        startSec + entry.clock_offset_sec + Number(ad.clock_offset_sec || 0);
+      const targetMs =
+        videoFirstMs !== null ? videoFirstMs + Math.round(effectiveOffsetSec * 1000) : null;
+
+      // Resolve stream_key, title, broadcast_date (handling eternal shows accurately)
+      let resolvedStreamKey = entry.video_id;
+      let resolvedTitle = String(meta.video_title || 'Emisión');
+      let resolvedBroadcastDate = fallbackStartDate;
+      let localFallbackViewers = videoFallbackAvgViewers;
+
+      if (isEternal) {
+        let matchedProg: EternalProgramWindow | null = null;
+        if (eternalPrograms.length > 0 && targetMs !== null) {
+          // Prefer window strictly containing targetMs (with 120s slack), picking closest midpoint
+          const candidates = eternalPrograms.filter(
+            (p) => targetMs >= p.startMs - 120_000 && targetMs <= p.endMs + 120_000
+          );
+          if (candidates.length > 0) {
+            candidates.sort((a, b) => {
+              const midA = (a.startMs + a.endMs) / 2;
+              const midB = (b.startMs + b.endMs) / 2;
+              return Math.abs(targetMs - midA) - Math.abs(targetMs - midB);
+            });
+            matchedProg = candidates[0];
+          } else {
+            // Closest program in timeline
+            const sortedByDist = [...eternalPrograms].sort((a, b) => {
+              const distA = targetMs < a.startMs ? a.startMs - targetMs : targetMs > a.endMs ? targetMs - a.endMs : 0;
+              const distB = targetMs < b.startMs ? b.startMs - targetMs : targetMs > b.endMs ? targetMs - b.endMs : 0;
+              return distA - distB;
+            });
+            matchedProg = sortedByDist[0];
+          }
+        }
+
+        if (matchedProg) {
+          resolvedTitle = matchedProg.title;
+          resolvedStreamKey = `${entry.video_id}--${matchedProg.title_hash}`;
+          resolvedBroadcastDate = new Date(matchedProg.startMs).toISOString();
+          localFallbackViewers = matchedProg.avgViewers;
+        } else {
+          if (isStreamTitleBlocked(resolvedTitle)) continue;
+          resolvedStreamKey = buildBrandStreamKey(entry.video_id, true, resolvedTitle);
+        }
+      }
+
+      const { viewers: viewersAtTs, isInterpolated } = interpolateViewersAtTimestamp(
+        points,
+        targetMs,
+        localFallbackViewers
+      );
+      const clockTimeLabel = targetMs !== null ? formatClockLabelFromMs(targetMs) : null;
+
+      let acc = brandMap.get(brandKey);
+      if (!acc) {
+        acc = {
+          brand_key: brandKey,
+          nameVotes: new Map<string, number>(),
+          categoryVotes: new Map<string, number>(),
+          is_gov: false,
+          videoKeys: new Set<string>(),
+          channelIds: new Set<string>(),
+          sumViewers: 0,
+          peakViewers: 0,
+          totalAdSeconds: 0,
+          appearances: [],
+        };
+        brandMap.set(brandKey, acc);
+      }
+
+      acc.nameVotes.set(rawBrand, (acc.nameVotes.get(rawBrand) || 0) + 1);
+      const cat = String(ad.category || '').trim();
+      if (cat) {
+        acc.categoryVotes.set(cat, (acc.categoryVotes.get(cat) || 0) + 1);
+      }
+      if (isGovernmentOrStateAd({ brand: rawBrand, category: cat })) {
+        acc.is_gov = true;
+      }
+
+      acc.videoKeys.add(resolvedStreamKey);
+      if (channelId || channelHandle) {
+        acc.channelIds.add(channelId || channelHandle);
+      }
+      globalVideoKeys.add(resolvedStreamKey);
+
+      acc.sumViewers += viewersAtTs;
+      if (viewersAtTs > acc.peakViewers) {
+        acc.peakViewers = viewersAtTs;
+      }
+      acc.totalAdSeconds += durationSec;
+
+      acc.appearances.push({
+        id: String(ad.id || `${entry.video_id}-${i}`),
+        stream_key: resolvedStreamKey,
+        video_id: entry.video_id,
+        channel_id: channelId,
+        channel: channelHandle,
+        channel_name: channelName,
+        thumb,
+        video_title: resolvedTitle,
+        broadcast_date: resolvedBroadcastDate,
+        ad_type: String(ad.ad_type || 'PNT'),
+        category: cat,
+        excerpt: String(ad.excerpt || ''),
+        start_sec: startSec,
+        end_sec: endSec,
+        duration_sec: durationSec,
+        clock_time_label: clockTimeLabel,
+        viewers_at_timestamp: viewersAtTs,
+        is_interpolated: isInterpolated,
+        confidence: ad.confidence ? String(ad.confidence) : undefined,
+      });
+    }
+  }
+
+  const brands: BrandRankingEntry[] = [];
+  for (const acc of brandMap.values()) {
+    if (acc.appearances.length === 0) continue;
+
+    // Pick most common display name (tie-break by mixed-case over all-lower/all-upper)
+    const displayName = Array.from(acc.nameVotes.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const aHasUpper = /[A-ZÁÉÍÓÚÑ]/.test(a[0]);
+      const bHasUpper = /[A-ZÁÉÍÓÚÑ]/.test(b[0]);
+      if (aHasUpper !== bHasUpper) return bHasUpper ? 1 : -1;
+      return a[0].localeCompare(b[0]);
+    })[0][0];
+
+    const topCategory =
+      Array.from(acc.categoryVotes.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+
+    acc.appearances.sort((a, b) => {
+      const bMs = parseDbTimestampMs(b.broadcast_date) || 0;
+      const aMs = parseDbTimestampMs(a.broadcast_date) || 0;
+      if (bMs !== aMs) return bMs - aMs;
+      if (a.video_id !== b.video_id) return a.video_id.localeCompare(b.video_id);
+      return a.start_sec - b.start_sec;
+    });
+
+    const avgViewers = Math.round(acc.sumViewers / acc.appearances.length);
+
+    brands.push({
+      brand_key: acc.brand_key,
+      brand: displayName,
+      category: topCategory,
+      is_gov: acc.is_gov,
+      ads_count: acc.appearances.length,
+      videos_count: acc.videoKeys.size,
+      channels_count: acc.channelIds.size,
+      avg_viewers: avgViewers,
+      peak_viewers: acc.peakViewers,
+      total_ad_seconds: acc.totalAdSeconds,
+      appearances: acc.appearances,
+    });
+  }
+
+  brands.sort((a, b) => {
+    if (b.avg_viewers !== a.avg_viewers) return b.avg_viewers - a.avg_viewers;
+    if (b.ads_count !== a.ads_count) return b.ads_count - a.ads_count;
+    if (b.peak_viewers !== a.peak_viewers) return b.peak_viewers - a.peak_viewers;
+    return a.brand.localeCompare(b.brand);
+  });
+
+  const totalAds = brands.reduce((s, b) => s + b.ads_count, 0);
+  const avgAcrossBrands =
+    brands.length > 0
+      ? Math.round(brands.reduce((s, b) => s + b.avg_viewers, 0) / brands.length)
+      : 0;
+
+  return {
+    summary: {
+      total_brands: brands.length,
+      total_ads: totalAds,
+      total_videos: globalVideoKeys.size,
+      avg_viewers_across_brands: avgAcrossBrands,
+    },
+    brands,
+  };
+}
+

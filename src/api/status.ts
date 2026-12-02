@@ -58,12 +58,12 @@ async function getBaseIndexHtml(baseUrl: string): Promise<string> {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>StreamData</title>
-    <meta name="description" content="StreamData" />
-    <meta property="og:title" content="StreamData" />
-    <meta property="og:description" content="StreamData" />
-    <meta name="twitter:title" content="StreamData" />
-    <meta name="twitter:description" content="StreamData" />
+    <title>StreamingArgy</title>
+    <meta name="description" content="StreamingArgy" />
+    <meta property="og:title" content="StreamingArgy" />
+    <meta property="og:description" content="StreamingArgy" />
+    <meta name="twitter:title" content="StreamingArgy" />
+    <meta name="twitter:description" content="StreamingArgy" />
   </head>
   <body>
     <div id="root"></div>

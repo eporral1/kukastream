@@ -9,7 +9,7 @@ import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { isOctober2026OrLater, formatArgentinaDateTime } from '../utils/dateFilter';
-import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
@@ -82,12 +82,13 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const [selectedStreamForComments, setSelectedStreamForComments] = useState<Stream | null>(null);
   const [openVideoMap, setOpenVideoMap] = useState<Record<string, boolean>>({});
   const [openAdsMap, setOpenAdsMap] = useState<Record<string, boolean>>({});
-  const [adsStateMap, setAdsStateMap] = useState<Record<string, { count: number | null; loading: boolean }>>({});
+  const [adsStateMap, setAdsStateMap] = useState<Record<string, { count: number | null; loading: boolean; frameAnalyzing?: boolean }>>({});
   const [captionsStateMap, setCaptionsStateMap] = useState<
     Record<string, { status: string; count: number; progress: number; transcriptOpen: boolean }>
   >({});
   const [transcribeSeqMap, setTranscribeSeqMap] = useState<Record<string, number>>({});
   const [stopAdsSeqMap, setStopAdsSeqMap] = useState<Record<string, number>>({});
+  const [analyzeFramesSeqMap, setAnalyzeFramesSeqMap] = useState<Record<string, number>>({});
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
   const [isLoadingChannel, setIsLoadingChannel] = useState<boolean>(true);
   const [channelError, setChannelError] = useState<string | null>(null);
@@ -124,11 +125,21 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
     setStopAdsSeqMap((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
   }, []);
 
+  const triggerAnalyzeStreamFrames = React.useCallback((key: string) => {
+    setOpenAdsMap((prev) => ({ ...prev, [key]: true }));
+    setAnalyzeFramesSeqMap((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+  }, []);
+
   const updateStreamAdsState = React.useCallback(
-    (key: string, info: { count: number | null; loading: boolean }) => {
+    (key: string, info: { count: number | null; loading: boolean; frameAnalyzing?: boolean }) => {
       setAdsStateMap((prev) => {
         const cur = prev[key];
-        if (cur && cur.count === info.count && cur.loading === info.loading) {
+        if (
+          cur &&
+          cur.count === info.count &&
+          cur.loading === info.loading &&
+          cur.frameAnalyzing === info.frameAnalyzing
+        ) {
           return prev;
         }
         return { ...prev, [key]: info };
@@ -576,6 +587,25 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                             </button>
                           )}
 
+                          {isAdminMode && (
+                            <button
+                              type="button"
+                              onClick={() => triggerAnalyzeStreamFrames(liveKey)}
+                              disabled={Boolean(adsMeta?.loading)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap disabled:opacity-60"
+                              title="Analizar frames de video buscando banners y zócalos sin borrar los anuncios del transcript"
+                            >
+                              {adsMeta?.frameAnalyzing ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ScanSearch className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {adsMeta?.frameAnalyzing ? 'Analizando frames...' : 'Analizar banners'}
+                              </span>
+                            </button>
+                          )}
+
                           {isAdminMode && adsMeta?.loading && (
                             <button
                               type="button"
@@ -697,6 +727,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                   hideTranscriptButton={!isAdminMode}
                   transcribeTriggerSeq={transcribeSeqMap[liveKey] || 0}
                   stopAdsTriggerSeq={stopAdsSeqMap[liveKey] || 0}
+                  analyzeFramesTriggerSeq={analyzeFramesSeqMap[liveKey] || 0}
                   onAdsStateChange={(info) => updateStreamAdsState(liveKey, info)}
                   onCaptionsStateChange={(info) => updateStreamCaptionsState(liveKey, info)}
                 />
@@ -913,6 +944,25 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                               </button>
                             )}
 
+                            {isAdminMode && (
+                              <button
+                                type="button"
+                                onClick={() => triggerAnalyzeStreamFrames(pastKey)}
+                                disabled={Boolean(pastAdsMeta?.loading)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap disabled:opacity-60"
+                                title="Analizar frames de video buscando banners y zócalos sin borrar los anuncios del transcript"
+                              >
+                                {pastAdsMeta?.frameAnalyzing ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <ScanSearch className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {pastAdsMeta?.frameAnalyzing ? 'Analizando frames...' : 'Analizar banners'}
+                                </span>
+                              </button>
+                            )}
+
                             {isAdminMode && pastAdsMeta?.loading && (
                               <button
                                 type="button"
@@ -1045,6 +1095,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     hideTranscriptButton={!isAdminMode}
                     transcribeTriggerSeq={transcribeSeqMap[pastKey] || 0}
                     stopAdsTriggerSeq={stopAdsSeqMap[pastKey] || 0}
+                    analyzeFramesTriggerSeq={analyzeFramesSeqMap[pastKey] || 0}
                     onAdsStateChange={(info) => updateStreamAdsState(pastKey, info)}
                     onCaptionsStateChange={(info) => updateStreamCaptionsState(pastKey, info)}
                   />

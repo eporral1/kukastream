@@ -1,6 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool } from '../utils/serverDb.ts';
-import { listMeasuredBrandStreams, getBrandStreamDetail } from '../utils/serverBrands.ts';
+import {
+  listMeasuredBrandStreams,
+  getBrandStreamDetail,
+  getBrandsRanking,
+} from '../utils/serverBrands.ts';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -20,12 +24,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       success: false,
       error: 'DB not connected.',
       streams: [],
+      brands: [],
     });
   }
 
+  const view = req.query?.view ? String(req.query.view).trim().toLowerCase() : '';
   const key = req.query?.key ? String(req.query.key).trim() : '';
 
   try {
+    if (view === 'ranking' || key.toLowerCase() === 'ranking') {
+      const ranking = await getBrandsRanking();
+      return res.status(200).json({
+        success: true,
+        ...ranking,
+      });
+    }
+
     if (key) {
       const detail = await getBrandStreamDetail(key);
       if (!detail) {

@@ -14,7 +14,7 @@ export interface VideoCaptionCue {
   source?: 'youtube';
 }
 
-export type CaptionDownloadStatus = 'idle' | 'complete' | 'unavailable';
+export type CaptionDownloadStatus = 'idle' | 'downloading' | 'complete' | 'unavailable';
 
 export interface VideoCaptionsResult {
   cues: VideoCaptionCue[];
@@ -212,48 +212,152 @@ async function tryReadNativeCaptionsFromLiveTable(videoId: string): Promise<Vide
   return [];
 }
 
+function mapSupadataSegmentsToCues(segments: any[]): VideoCaptionCue[] {
+  return segments
+    .map((seg: any, idx: number) => {
+      const start = Number((Number(seg.offset || 0) / 1000).toFixed(2));
+      const dur = Number((Number(seg.duration || 2500) / 1000).toFixed(2));
+      const text = String(seg.text || '').replace(/\s+/g, ' ').trim();
+      return {
+        id: `supa-${idx}-${Math.round(start * 100)}`,
+        start,
+        end: Number((start + Math.max(0.5, dur)).toFixed(2)),
+        text,
+        source: 'youtube' as const,
+      };
+    })
+    .filter((c) => c.text.length > 0)
+    .sort((a, b) => a.start - b.start);
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<{ status: number; ok: boolean; data: any; rawText: string }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, { headers, signal: controller.signal });
+    const rawText = await resp.text().catch(() => '');
+    let data: any = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+    }
+    return { status: resp.status, ok: resp.ok, data, rawText };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function pollSupadataTranscriptJob(
+  jobId: string,
+  apiKey: string,
+  videoId: string
+): Promise<VideoCaptionCue[]> {
+  const jobUrl = `https://api.supadata.ai/v1/transcript/${encodeURIComponent(jobId)}`;
+  const deadline = Date.now() + 180_000; // up to 3 minutes for AI transcription on long streams
+  let attempt = 0;
+
+  while (Date.now() < deadline) {
+    attempt += 1;
+    await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 2000 : 2500));
+
+    try {
+      const res = await fetchJsonWithTimeout(jobUrl, { 'x-api-key': apiKey }, 15_000);
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 404) {
+          console.warn(
+            `[videoCaptions] Supadata job ${jobId} (${videoId}) failed with HTTP ${res.status}:`,
+            res.data?.message || res.data?.error || res.rawText.slice(0, 200)
+          );
+          return [];
+        }
+        continue;
+      }
+
+      const jobStatus = String(res.data?.status || '').toLowerCase();
+      if (jobStatus === 'failed' || jobStatus === 'error') {
+        console.warn(
+          `[videoCaptions] Supadata job ${jobId} (${videoId}) returned status=${jobStatus}:`,
+          res.data?.error || res.data?.message || res.rawText.slice(0, 200)
+        );
+        return [];
+      }
+
+      if (Array.isArray(res.data?.content) && res.data.content.length > 0) {
+        return mapSupadataSegmentsToCues(res.data.content);
+      }
+
+      if (jobStatus === 'completed') {
+        return [];
+      }
+    } catch (err: any) {
+      console.warn(`[videoCaptions] Supadata job poll error (${jobId}):`, err?.message || err);
+    }
+  }
+
+  console.warn(`[videoCaptions] Supadata job ${jobId} (${videoId}) timed out after 180s`);
+  return [];
+}
+
 /**
- * Fetches YouTube's literal native timedtext captions via Supadata API if SUPADATA_API_KEY is configured.
+ * Fetches YouTube captions via Supadata universal `/v1/transcript` with `mode=auto`
+ * (tries native YouTube captions first, falls back to AI speech-to-text + async job polling).
+ * Accepts either `SUPADATA_API_KEY` or `SUPADATA_KEY`.
  */
 async function tryFetchSupadataYouTubeCaptions(videoId: string): Promise<VideoCaptionCue[]> {
-  const apiKey = process.env.SUPADATA_API_KEY;
+  const apiKey = (process.env.SUPADATA_API_KEY || process.env.SUPADATA_KEY || '').trim();
   if (!apiKey) return [];
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    const resp = await fetch(
-      `https://api.supadata.ai/v1/youtube/transcript?videoId=${encodeURIComponent(videoId)}&lang=es`,
-      {
-        headers: { 'x-api-key': apiKey },
-        signal: controller.signal,
+  const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  const attempts = [
+    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&lang=es&mode=auto`,
+    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&mode=auto`,
+  ];
+
+  for (let i = 0; i < attempts.length; i++) {
+    const endpoint = attempts[i];
+    try {
+      const res = await fetchJsonWithTimeout(endpoint, { 'x-api-key': apiKey }, 25_000);
+
+      if (res.status === 202 || (res.ok && res.data?.jobId && !Array.isArray(res.data?.content))) {
+        const jobId = String(res.data?.jobId || '').trim();
+        if (jobId) {
+          const jobCues = await pollSupadataTranscriptJob(jobId, apiKey, videoId);
+          if (jobCues.length > 0) return jobCues;
+        }
+        // Only retry without lang=es if first attempt finished empty
+        continue;
       }
-    );
-    clearTimeout(timeout);
-    if (!resp.ok) return [];
 
-    const data: any = await resp.json().catch(() => null);
-    const segments: any[] = Array.isArray(data?.content) ? data.content : [];
-    if (segments.length === 0) return [];
+      if (!res.ok) {
+        console.warn(
+          `[videoCaptions] Supadata HTTP ${res.status} for ${videoId}:`,
+          res.data?.message || res.data?.error || res.rawText.slice(0, 200)
+        );
+        // Stop retrying on auth, billing/credits, or rate-limit errors
+        if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) {
+          return [];
+        }
+        continue;
+      }
 
-    return segments
-      .map((seg: any, idx: number) => {
-        const start = Number((Number(seg.offset || 0) / 1000).toFixed(2));
-        const dur = Number((Number(seg.duration || 2500) / 1000).toFixed(2));
-        const text = String(seg.text || '').replace(/\s+/g, ' ').trim();
-        return {
-          id: `supa-${idx}-${Math.round(start * 100)}`,
-          start,
-          end: Number((start + Math.max(0.5, dur)).toFixed(2)),
-          text,
-          source: 'youtube' as const,
-        };
-      })
-      .filter((c) => c.text.length > 0)
-      .sort((a, b) => a.start - b.start);
-  } catch {
-    return [];
+      const segments: any[] = Array.isArray(res.data?.content) ? res.data.content : [];
+      const cues = mapSupadataSegmentsToCues(segments);
+      if (cues.length > 0) {
+        return cues;
+      }
+    } catch (err: any) {
+      console.warn(`[videoCaptions] Supadata fetch error for ${videoId}:`, err?.message || err);
+    }
   }
+
+  return [];
 }
 
 /**
@@ -449,8 +553,21 @@ export async function getVideoCaptions(options: {
     };
   }
 
-  // Passive GET without download_all returns idle immediately unless already cached above
+  // Deduplicate concurrent native/Supadata fetch attempts for the same video_id
+  const existingPromise = inFlightNativeFetches.get(video_id);
+
+  // Passive GET without download_all returns downloading if active, or idle otherwise
   if (!download_all) {
+    if (existingPromise) {
+      return {
+        cues: [],
+        status: 'downloading',
+        progress: 25,
+        completed_chunks: 0,
+        total_chunks: 1,
+        duration_sec: 0,
+      };
+    }
     return {
       cues: [],
       status: 'idle',
@@ -461,14 +578,12 @@ export async function getVideoCaptions(options: {
     };
   }
 
-  // Deduplicate concurrent native fetch attempts for the same video_id
-  const existingPromise = inFlightNativeFetches.get(video_id);
   if (existingPromise) {
     return existingPromise;
   }
 
   const fetchPromise = (async (): Promise<VideoCaptionsResult> => {
-    // 3. Try Supadata API if SUPADATA_API_KEY is configured
+    // 3. Try Supadata universal `/v1/transcript` (`mode=auto`) if SUPADATA_API_KEY / SUPADATA_KEY is configured
     const supadataCues = await tryFetchSupadataYouTubeCaptions(video_id);
     if (supadataCues.length > 0) {
       await saveNativeYouTubeCuesToDb(video_id, supadataCues);

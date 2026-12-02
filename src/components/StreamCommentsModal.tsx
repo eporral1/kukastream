@@ -81,6 +81,8 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
   // Commercial Ad / PNT Detector state (powered by native YouTube captions)
   const [adsAnalysis, setAdsAnalysis] = useState<VideoAdsAnalysis | null>(null);
   const [adsLoading, setAdsLoading] = useState(false);
+  const [frameAnalyzing, setFrameAnalyzing] = useState(false);
+  const [frameNotice, setFrameNotice] = useState<string | null>(null);
   const [adsError, setAdsError] = useState<string | null>(null);
   const adsAbortControllerRef = useRef<AbortController | null>(null);
 
@@ -90,6 +92,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
       adsAbortControllerRef.current = null;
     }
     setAdsLoading(false);
+    setFrameAnalyzing(false);
     setAdsError(null);
     if (stream.video_id) {
       fetch('/api/detect-ads', {
@@ -191,6 +194,66 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
       effectiveAllowAnalyzeAds,
     ]
   );
+
+  const handleDetectFrameAds = useCallback(async () => {
+    if (!stream.video_id || adsLoading || frameAnalyzing || !effectiveAllowAnalyzeAds) return;
+    if (adsAbortControllerRef.current) {
+      adsAbortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    adsAbortControllerRef.current = controller;
+    setFrameAnalyzing(true);
+    setFrameNotice(null);
+    setAdsError(null);
+    try {
+      const res = await fetch('/api/detect-ads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-App-Client': 'streamingargy',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          video_id: stream.video_id,
+          action: 'analyze_frames',
+          start_date: stream.start_date || null,
+          end_date: stream.scrape_date || null,
+          video_title: stream.video_title,
+        }),
+      });
+      if (controller.signal.aborted) return;
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || data?.cancelled) return;
+      if (res.ok && data?.success) {
+        setAdsAnalysis(data as VideoAdsAnalysis);
+        const added = Number(data.added_frame_ads_count || 0);
+        const modelSuffix = data.model ? ` [${data.model}]` : '';
+        setFrameNotice(
+          added > 0
+            ? `Se sumaron ${added} ${added === 1 ? 'anuncio visual' : 'anuncios visuales'} en pantalla${modelSuffix} (conservando los anuncios de la transcripción).`
+            : `Frames analizados${modelSuffix}: no se encontraron nuevos banners o zócalos fuera de los ya registrados.`
+        );
+      } else {
+        setAdsError(data?.error || 'No se pudieron analizar los frames de video.');
+      }
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === 'AbortError') return;
+      setAdsError(err?.message || 'Error de conexión al analizar frames.');
+    } finally {
+      if (adsAbortControllerRef.current === controller) {
+        adsAbortControllerRef.current = null;
+        setFrameAnalyzing(false);
+      }
+    }
+  }, [
+    stream.video_id,
+    stream.start_date,
+    stream.scrape_date,
+    stream.video_title,
+    adsLoading,
+    frameAnalyzing,
+    effectiveAllowAnalyzeAds,
+  ]);
 
   // Hate Speech Analysis & All Video Messages state (Tendencia Política y Publicidad comentados)
   const [hateSpeechAnalysis, setHateSpeechAnalysis] = useState<HateSpeechAnalysisResult | null>(null);
@@ -1068,6 +1131,9 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
             loading={adsLoading}
             error={adsError}
             onAnalyze={(force) => handleDetectAds(Boolean(force))}
+            onAnalyzeFrames={effectiveAllowAnalyzeAds ? handleDetectFrameAds : undefined}
+            frameAnalyzing={frameAnalyzing}
+            frameNotice={frameNotice}
             onStopAnalyze={effectiveAllowAnalyzeAds ? handleStopDetectAds : undefined}
             variant="light"
             hideReanalyze={!effectiveAllowAnalyzeAds}

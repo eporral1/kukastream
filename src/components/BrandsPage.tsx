@@ -177,6 +177,7 @@ interface BrandsPageProps {
     streamKey: string,
     options?: { brand?: string; seekSec?: number }
   ) => void;
+  onNavigateBrandsRanking?: () => void;
   onNavigateChannel: (channelHandle: string) => void;
   onNavigateContact: (reason?: string) => void;
 }
@@ -184,6 +185,7 @@ interface BrandsPageProps {
 export const BrandsPage: React.FC<BrandsPageProps> = ({
   initialBrand,
   onNavigateBrandStream,
+  onNavigateBrandsRanking,
   onNavigateChannel,
   onNavigateContact,
 }) => {
@@ -441,12 +443,26 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                 <span>Solicitar reporte</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
-              <button
+              {/*<button
                 onClick={scrollToStreams}
                 className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-sm font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Explorar emisiones auditadas</span>
-              </button>
+              </button>*/}
+              {onNavigateBrandsRanking && (
+                <a
+                  href="/brands/ranking"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    trackEvent('brands_hero_cta_ranking');
+                    onNavigateBrandsRanking();
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-sm font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Ranking de marcas</span>
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+              )}
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">

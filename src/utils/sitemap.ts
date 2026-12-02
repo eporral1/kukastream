@@ -1,6 +1,10 @@
 import { executeQuery, getPool, getCachedResponse, setCachedResponse } from './serverDb.ts';
 import { SITE_NAME } from '../config/site.ts';
-import { listMeasuredBrandStreams, getBrandStreamDetail } from './serverBrands.ts';
+import {
+  listMeasuredBrandStreams,
+  getBrandStreamDetail,
+  getBrandsRanking,
+} from './serverBrands.ts';
 import { isStreamTitleBlocked, getBlockedTitleSqlClause } from '../config/streamFilters.ts';
 import { buildChannelFixedDescription } from './channelSeo.ts';
 
@@ -187,6 +191,7 @@ export async function generateSitemapXml(baseUrl: string): Promise<string> {
     { path: '/channels', changefreq: 'hourly', priority: '0.9' },
     { path: '/streams', changefreq: 'hourly', priority: '0.9' },
     { path: '/brands', changefreq: 'hourly', priority: '0.8' },
+    { path: '/brands/ranking', changefreq: 'hourly', priority: '0.9' },
     { path: '/superchats', changefreq: 'hourly', priority: '0.8' },
     { path: '/usuarios', changefreq: 'hourly', priority: '0.8' },
     { path: '/face-off', changefreq: 'daily', priority: '0.8' },
@@ -267,6 +272,7 @@ function buildPrerenderShell(mainHtml: string): string {
           <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
           <div class="flex flex-wrap gap-4 text-sm font-medium text-gray-700">
             <a href="/">Home</a>
+            <a href="/brands/ranking">Marcas</a>
             <a href="/ranking">Ranking en vivo</a>
             <a href="/channels">Canales</a>
             <a href="/streams">Streams</a>
@@ -609,7 +615,7 @@ export async function resolveRouteSeoMeta(
              l.video_title,
              l.live,
              COALESCE(l.concurrent_viewers, 0)::int AS concurrent_viewers,
-             COALESCE(l.max_users, l.old_viewers, l.concurrent_viewers, 0)::int AS max_viewers,
+             COALESCE(l.old_viewers, l.concurrent_viewers, 0)::int AS max_viewers,
              COALESCE(l.current_likes, l.old_likes, 0)::int AS current_likes,
              l.start_date,
              l.scrape_date,
@@ -621,7 +627,7 @@ export async function resolveRouteSeoMeta(
              AND c.channel <> '@Radio10am'
              AND l.scrape_date >= NOW() - INTERVAL '7 days'
              ${getBlockedTitleSqlClause('l.video_title')}
-           ORDER BY COALESCE(l.max_users, l.old_viewers, l.concurrent_viewers, 0) DESC, l.scrape_date DESC
+           ORDER BY COALESCE(l.old_viewers, l.concurrent_viewers, 0) DESC, l.scrape_date DESC
            LIMIT 30`
         );
         streamRows = (res.rows || []).filter((r: any) => !isStreamTitleBlocked(r.video_title)).slice(0, 25);
@@ -710,7 +716,7 @@ export async function resolveRouteSeoMeta(
     const description =
       summary.total_streams > 0
         ? `Auditoría de pauta publicitaria y PNTs en streaming argentino: ${summary.total_streams} emisiones medidas, ${summary.total_ads} anuncios detectados y ${summary.unique_brands_count} marcas únicas${topBrandsText ? ` (${topBrandsText})` : ''}.`
-        : `StreamData Brands: auditoría automática de PNTs, menciones comerciales, auspicios y audiencia minuto a minuto en canales de streaming de Argentina.`;
+        : `StreamingArgy Brands: auditoría automática de PNTs, menciones comerciales, auspicios y audiencia minuto a minuto en canales de streaming de Argentina.`;
 
     const itemsHtml =
       brandStreams.length > 0
@@ -751,6 +757,73 @@ export async function resolveRouteSeoMeta(
         <div class="bg-white rounded-xl p-4 border border-gray-100"><div class="text-xs text-gray-500">Audiencia promedio</div><div class="text-xl font-black text-gray-900">${Number(summary.avg_viewers_across_streams || 0).toLocaleString('es-AR')}</div></div>
       </div>
       <div class="space-y-3">${itemsHtml}</div>
+    `);
+
+    return {
+      title,
+      description,
+      canonicalUrl,
+      jsonLd: `<script id="schema-jsonld" type="application/ld+json">${JSON.stringify(schema)}</script>`,
+      prerenderBody,
+    };
+  }
+
+  if (cleanPath === '/brands/ranking') {
+    const title = `${SITE_NAME} - Ranking de Marcas y PNTs`;
+    let rankingSummary = {
+      total_brands: 0,
+      total_ads: 0,
+      total_videos: 0,
+      avg_viewers_across_brands: 0,
+    };
+    let topBrands: any[] = [];
+
+    if (p) {
+      try {
+        const res = await getBrandsRanking();
+        rankingSummary = res.summary || rankingSummary;
+        topBrands = (res.brands || []).slice(0, 40);
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const description =
+      rankingSummary.total_brands > 0
+        ? `Ranking de ${rankingSummary.total_brands} marcas y ${rankingSummary.total_ads} PNTs detectados en canales de streaming de Argentina con audiencia concurrente promedio al instante de detección.`
+        : `Ranking completo de marcas anunciantes, PNTs y audiencia en tiempo real en emisiones de streaming de Argentina en ${SITE_NAME}.`;
+
+    const itemsHtml =
+      topBrands.length > 0
+        ? topBrands
+            .map((b: any, idx: number) => {
+              const name = escapeHtmlAttrServer(b.brand || 'Marca');
+              const avgV = Number(b.avg_viewers || 0).toLocaleString('es-AR');
+              const adsCount = Number(b.ads_count || 0);
+              return `<article class="bg-white rounded-xl p-4 border border-gray-200 flex items-center justify-between gap-3">
+                <div><strong>#${idx + 1} ${name}</strong> · ${adsCount} anuncios en ${Number(b.videos_count || 0)} emisiones</div>
+                <div class="text-sm font-bold text-blue-700">${avgV} espectadores prom.</div>
+              </article>`;
+            })
+            .join('')
+        : `<p class="text-sm text-gray-600">Listado de marcas con PNTs detectados, promedio de espectadores y detalle de cada aparición en video.</p>`;
+
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      '@id': canonicalUrl,
+      url: canonicalUrl,
+      name: title,
+      description,
+      inLanguage: 'es-AR',
+    };
+
+    const prerenderBody = buildPrerenderShell(`
+      <div class="space-y-2">
+        <h1 class="text-3xl font-extrabold text-gray-900">Ranking de Marcas y PNTs Detectados</h1>
+        <p class="text-sm text-gray-600">${escapeHtmlAttrServer(description)}</p>
+      </div>
+      <div class="space-y-2.5">${itemsHtml}</div>
     `);
 
     return {

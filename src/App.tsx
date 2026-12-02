@@ -13,6 +13,7 @@ import { StreamCommentsModal } from './components/StreamCommentsModal';
 import { ContactPage } from './components/ContactPage';
 import { CrossChatUsersPage } from './components/CrossChatUsersPage';
 import { BrandsPage } from './components/BrandsPage';
+import { BrandsRankingPage } from './components/BrandsRankingPage';
 import { BrandStreamDetailPage } from './components/BrandStreamDetailPage';
 import { Footer } from './components/Footer';
 import { CategoryTag, Stream, Channel } from './types';
@@ -386,8 +387,12 @@ export default function App({ initialData }: AppProps) {
     };
   }, [currentPath]);
   const isBrandsList = normalizedPath === '/' || normalizedPath === '/brands';
+  const isBrandsRanking = normalizedPath === '/brands/ranking';
   const isLiveRanking = normalizedPath === '/ranking';
-  const isBrandStreamDetail = normalizedPath.startsWith('/brands/') && normalizedPath.length > '/brands/'.length;
+  const isBrandStreamDetail =
+    normalizedPath.startsWith('/brands/') &&
+    normalizedPath !== '/brands/ranking' &&
+    normalizedPath.length > '/brands/'.length;
   const currentBrandStreamKey = isBrandStreamDetail
     ? decodeURIComponent(normalizedPath.slice('/brands/'.length))
     : null;
@@ -656,6 +661,7 @@ export default function App({ initialData }: AppProps) {
                 const qs = params.toString();
                 navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
               }}
+              onNavigateBrandsRanking={() => navigate('/brands/ranking')}
               onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
               onNavigateContact={(reason) =>
                 navigate(
@@ -664,6 +670,22 @@ export default function App({ initialData }: AppProps) {
                     : '/contacto'
                 )
               }
+            />
+          ) : isBrandsRanking ? (
+            /* Route: Consolidated Brands & PNTs Ranking */
+            <BrandsRankingPage
+              initialBrand={brandQueryParam}
+              onBack={() => navigate('/')}
+              onNavigateBrandStream={(streamKey, options) => {
+                const params = new URLSearchParams();
+                if (options?.brand) params.set('brand', options.brand);
+                if (typeof options?.seekSec === 'number' && options.seekSec >= 0) {
+                  params.set('t', String(Math.floor(options.seekSec)));
+                }
+                const qs = params.toString();
+                navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+              }}
+              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
             />
           ) : isBrandStreamDetail && currentBrandStreamKey ? (
             /* Route: Individual Measured Emission Detail */
@@ -1042,6 +1064,7 @@ export default function App({ initialData }: AppProps) {
                 const qs = params.toString();
                 navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
               }}
+              onNavigateBrandsRanking={() => navigate('/brands/ranking')}
               onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
               onNavigateContact={(reason) =>
                 navigate(

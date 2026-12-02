@@ -1,18 +1,26 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { execFile } from 'child_process';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { promisify } from 'util';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
+
+const execFileAsync = promisify(execFile);
 
 export interface DetectedAd {
   id: string;
   brand: string;
   category: string;
-  ad_type: 'PNT' | 'Spot / Tanda' | 'Auspicio' | 'Mención / Chivo';
+  ad_type: 'PNT' | 'Spot / Tanda' | 'Auspicio' | 'Mención / Chivo' | 'Banner / Zócalo';
   start_sec: number;
   end_sec: number;
   duration_sec: number;
   excerpt: string;
   confidence: 'alta' | 'media';
   clock_offset_sec?: number;
+  source?: 'transcript' | 'video_frames';
 }
 
 export interface VideoAdsAnalysisResult {
@@ -143,6 +151,9 @@ function serializeBlocksForPrompt(blocks: CompactBlock[]): string {
 
 function normalizeAdType(raw: string): DetectedAd['ad_type'] {
   const s = String(raw || '').toLowerCase();
+  if (s.includes('banner') || s.includes('zocalo') || s.includes('zócalo') || s.includes('lower') || s.includes('pantalla')) {
+    return 'Banner / Zócalo';
+  }
   if (s.includes('spot') || s.includes('tanda')) return 'Spot / Tanda';
   if (s.includes('auspic')) return 'Auspicio';
   if (s.includes('menci') || s.includes('chivo')) return 'Mención / Chivo';
@@ -505,6 +516,7 @@ ${transcriptText}`;
             duration_sec: Math.max(5, endSec - startSec),
             excerpt: excerpt.slice(0, 220),
             confidence: String(item.confidence || '').toLowerCase() === 'media' ? 'media' : 'alta',
+            source: 'transcript',
           });
         }
         break;
@@ -1037,33 +1049,55 @@ export async function detectVideoAds(options: {
 
     let result: VideoAdsAnalysisResult;
     if (geminiResult) {
-      result = finalizeResult(
-        video_id,
-        geminiResult.ads,
-        captionData.cues.length,
-        'gemini',
-        geminiResult.model,
-        effectiveOffset
-      );
-      // Persist Gemini results + clock_offset_sec permanently in PostgreSQL
-      if (!signal.aborted) {
+      result = await withVideoWriteLock(video_id, async () => {
+        let existingFrameAds: DetectedAd[] = [];
         try {
-          await executeQuery(
-            `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
-             VALUES ($1, $2, 'gemini', $3, $4, NOW())
-             ON CONFLICT (video_id)
-             DO UPDATE SET
-               result_json = EXCLUDED.result_json,
-               engine = EXCLUDED.engine,
-               version = EXCLUDED.version,
-               clock_offset_sec = EXCLUDED.clock_offset_sec,
-               updated_at = NOW()`,
-            [video_id, JSON.stringify(result), CACHE_VERSION, effectiveOffset]
+          const existingRow: any = await executeQuery(
+            `SELECT result_json FROM public.video_ads_cache WHERE video_id = $1 LIMIT 1`,
+            [video_id]
           );
+          if (existingRow.rows?.length > 0) {
+            const prevParsed = JSON.parse(existingRow.rows[0].result_json) as VideoAdsAnalysisResult;
+            if (Array.isArray(prevParsed?.ads)) {
+              existingFrameAds = prevParsed.ads.filter(
+                (ad) => ad.source === 'video_frames' || String(ad.id || '').startsWith('frame-')
+              );
+            }
+          }
         } catch {
-          // ignore cache write error
+          // ignore read error
         }
-      }
+
+        const mergedAds = mergeAdsPreservingExisting(geminiResult.ads, existingFrameAds).ads;
+        const built = finalizeResult(
+          video_id,
+          mergedAds,
+          captionData.cues.length,
+          'gemini',
+          geminiResult.model,
+          effectiveOffset
+        );
+
+        if (!signal.aborted) {
+          try {
+            await executeQuery(
+              `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
+               VALUES ($1, $2, 'gemini', $3, $4, NOW())
+               ON CONFLICT (video_id)
+               DO UPDATE SET
+                 result_json = EXCLUDED.result_json,
+                 engine = EXCLUDED.engine,
+                 version = EXCLUDED.version,
+                 clock_offset_sec = EXCLUDED.clock_offset_sec,
+                 updated_at = NOW()`,
+              [video_id, JSON.stringify(built), CACHE_VERSION, effectiveOffset]
+            );
+          } catch {
+            // ignore cache write error
+          }
+        }
+        return built;
+      });
     } else {
       // Graceful fallback if all Gemini models fail
       const heuristicAds = detectAdsHeuristically(blocks);
@@ -1078,6 +1112,828 @@ export async function detectVideoAds(options: {
     }
 
     return result;
+  })();
+
+  inFlightAnalyses.set(dedupeKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightAnalyses.delete(dedupeKey);
+    if (inFlightControllers.get(dedupeKey) === controller) {
+      inFlightControllers.delete(dedupeKey);
+    }
+  }
+}
+
+// Ordered from highest-capability non-paid-locked model down to smaller / lighter fallback models
+const FRAME_AD_CANDIDATE_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.1-pro-preview',
+  'gemini-3-flash-preview',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+];
+
+function normalizeBrandKey(brand: string): string {
+  return String(brand || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Merges newly detected ads into `baseAds` without ever deleting or altering any existing entry in `baseAds`.
+ * Only non-duplicate ads (not overlapping an existing entry of the same brand within ±25s) are added.
+ */
+function mergeAdsPreservingExisting(
+  baseAds: DetectedAd[],
+  incomingAds: DetectedAd[]
+): { ads: DetectedAd[]; addedCount: number } {
+  const result: DetectedAd[] = [...baseAds];
+  let addedCount = 0;
+
+  const sortedIncoming = [...incomingAds].sort((a, b) => a.start_sec - b.start_sec);
+
+  for (const cand of sortedIncoming) {
+    const normBrand = normalizeBrandKey(cand.brand);
+    if (!normBrand) continue;
+
+    const overlappingExisting = result.find((existing) => {
+      const existingBrand = normalizeBrandKey(existing.brand);
+      if (!existingBrand) return false;
+      const sameBrand =
+        existingBrand === normBrand ||
+        existingBrand.includes(normBrand) ||
+        normBrand.includes(existingBrand);
+      if (!sameBrand) return false;
+      return existing.start_sec <= cand.end_sec + 25 && cand.start_sec <= existing.end_sec + 25;
+    });
+
+    if (overlappingExisting) {
+      // If both came from video_frames in the same scan, extend end_sec smoothly without touching transcript ads
+      if (
+        overlappingExisting.source === 'video_frames' &&
+        cand.source === 'video_frames' &&
+        !baseAds.includes(overlappingExisting)
+      ) {
+        overlappingExisting.end_sec = Math.max(overlappingExisting.end_sec, cand.end_sec);
+        overlappingExisting.duration_sec = Math.max(
+          5,
+          overlappingExisting.end_sec - overlappingExisting.start_sec
+        );
+      }
+      continue;
+    }
+
+    result.push(cand);
+    addedCount += 1;
+  }
+
+  result.sort((a, b) => a.start_sec - b.start_sec);
+  return { ads: result, addedCount };
+}
+
+function parseIsoOrSqlTimestampSec(value?: string | Date | null): number | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return isNaN(value.getTime()) ? null : Math.floor(value.getTime() / 1000);
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  const parsed = Date.parse(str.replace(' ', 'T'));
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+
+async function resolveVideoDurationSec(
+  videoId: string,
+  hintDurationSec?: number | null,
+  startDate?: string | null,
+  endDate?: string | null
+): Promise<number> {
+  let maxSec = 0;
+  if (typeof hintDurationSec === 'number' && Number.isFinite(hintDurationSec) && hintDurationSec > 60) {
+    maxSec = Math.max(maxSec, Math.round(hintDurationSec));
+  }
+
+  const s1 = parseIsoOrSqlTimestampSec(startDate);
+  const s2 = parseIsoOrSqlTimestampSec(endDate);
+  if (s1 !== null && s2 !== null && s2 > s1 + 60 && s2 - s1 <= 18000) {
+    maxSec = Math.max(maxSec, s2 - s1);
+  }
+
+  try {
+    const capRes: any = await executeQuery(
+      `SELECT cues_json FROM public.video_captions_cache WHERE video_id = $1 LIMIT 1`,
+      [videoId]
+    );
+    if (capRes.rows?.length > 0) {
+      const cues = JSON.parse(capRes.rows[0].cues_json);
+      if (Array.isArray(cues) && cues.length > 0) {
+        const lastEnd = Number(cues[cues.length - 1]?.end || 0);
+        if (Number.isFinite(lastEnd) && lastEnd > 60) {
+          maxSec = Math.max(maxSec, Math.ceil(lastEnd));
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const liveRes: any = await executeQuery(
+      `SELECT MIN(COALESCE(video_start_date, start_date)) AS min_s, MAX(scrape_date) AS max_e
+       FROM public.live
+       WHERE video_id = $1`,
+      [videoId]
+    );
+    if (liveRes.rows?.length > 0) {
+      const tMin = parseIsoOrSqlTimestampSec(liveRes.rows[0].min_s);
+      const tMax = parseIsoOrSqlTimestampSec(liveRes.rows[0].max_e);
+      if (tMin !== null && tMax !== null && tMax > tMin + 60 && tMax - tMin <= 18000) {
+        maxSec = Math.max(maxSec, tMax - tMin);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (maxSec <= 0) {
+    return 5400; // Default 90-minute scan if exact duration metadata isn't available
+  }
+  return Math.max(120, Math.min(14400, maxSec));
+}
+
+async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<string | null> {
+  let dispatcher: any = undefined;
+  const proxyUrl = process.env.YOUTUBE_PROXY_URL;
+  if (proxyUrl) {
+    try {
+      const undiciMod: any = await import('undici');
+      if (undiciMod?.ProxyAgent) {
+        dispatcher = new undiciMod.ProxyAgent(proxyUrl);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const clients = [
+    {
+      clientName: 'ANDROID',
+      clientVersion: '20.10.38',
+      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14)',
+    },
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X)',
+    },
+  ];
+
+  for (const c of clients) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), proxyUrl ? 8000 : 3500);
+      const opts: any = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: c.clientName,
+              clientVersion: c.clientVersion,
+              hl: 'es',
+              gl: 'AR',
+            },
+          },
+          videoId,
+        }),
+        signal: controller.signal,
+      };
+      if (dispatcher) opts.dispatcher = dispatcher;
+
+      const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', opts);
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+      const data: any = await resp.json().catch(() => null);
+      const formats: any[] = [
+        ...(data?.streamingData?.formats || []),
+        ...(data?.streamingData?.adaptiveFormats || []),
+      ].filter((f) => f?.url && String(f?.mimeType || '').startsWith('video/'));
+
+      if (formats.length > 0) {
+        // Prefer 480p or 720p MP4 so banner text is crisp yet fast to sample
+        formats.sort((a, b) => {
+          const score = (f: any) => {
+            const h = Number(f.height || 0);
+            const mp4 = String(f.mimeType || '').includes('mp4') ? 1000 : 0;
+            if (h >= 480 && h <= 720) return mp4 + 500 + h;
+            if (h > 720) return mp4 + 200;
+            return mp4 + h;
+          };
+          return score(b) - score(a);
+        });
+        return String(formats[0].url);
+      }
+      if (data?.streamingData?.hlsManifestUrl) {
+        return String(data.streamingData.hlsManifestUrl);
+      }
+    } catch {
+      // try next client
+    }
+  }
+  return null;
+}
+
+async function extractFfmpegFramesForWindow(
+  streamUrl: string,
+  winStart: number,
+  winEnd: number,
+  stepSec: number,
+  signal?: AbortSignal
+): Promise<Array<{ sec: number; base64: string }>> {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ytframes-'));
+  const frames: Array<{ sec: number; base64: string }> = [];
+  try {
+    const timestamps: number[] = [];
+    for (let t = winStart; t < winEnd; t += stepSec) {
+      timestamps.push(Math.floor(t));
+    }
+    for (let i = 0; i < timestamps.length; i++) {
+      if (signal?.aborted) throw new Error('ANALYSIS_ABORTED');
+      const sec = timestamps[i];
+      const outFile = path.resolve(tmpDir, `frame_${i}.jpg`);
+      if (!outFile.startsWith(tmpDir + path.sep)) continue;
+      try {
+        await execFileAsync(
+          'ffmpeg',
+          [
+            '-y',
+            '-ss',
+            String(sec),
+            '-i',
+            streamUrl,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=960:-2',
+            '-q:v',
+            '4',
+            outFile,
+          ],
+          { timeout: 15000 }
+        );
+        const buf = await fs.readFile(outFile);
+        if (buf.length > 0) {
+          frames.push({ sec, base64: buf.toString('base64') });
+        }
+      } catch {
+        // Skip unreadable timestamp (e.g. past actual video end)
+        if (frames.length === 0 && i >= 2) break;
+      }
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+  return frames;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error('ANALYSIS_ABORTED'));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('ANALYSIS_ABORTED'));
+    };
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+function isQuotaOrRateLimitError(msg: string): boolean {
+  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(msg);
+}
+
+function isModelUnavailableError(msg: string): boolean {
+  return /\b(404|403|401)\b|NOT_FOUND|PERMISSION_DENIED|not found|not supported|deprecated|no longer available/i.test(
+    msg
+  );
+}
+
+function isServerOverloadedError(msg: string): boolean {
+  return /\b(503|502|504|500)\b|UNAVAILABLE|high demand|overloaded|temporarily unavailable|econnreset|etimedout|fetch failed|deadline exceeded/i.test(
+    msg
+  );
+}
+
+function isTransientGeminiError(msg: string): boolean {
+  return isQuotaOrRateLimitError(msg) || isServerOverloadedError(msg);
+}
+
+/**
+ * Inspects visual video frames with Gemini to find on-screen banner / lower-third ("zócalo")
+ * commercial ads, merges them into `public.video_ads_cache` WITHOUT deleting any existing
+ * transcription-detected ads, and persists the combined list.
+ */
+export async function detectVideoFrameAds(options: {
+  video_id: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  duration_sec?: number | null;
+  video_title?: string;
+  clock_offset_sec?: number | null;
+  scan_start_sec?: number | null;
+  scan_end_sec?: number | null;
+}): Promise<VideoAdsAnalysisResult & { added_frame_ads_count: number }> {
+  const {
+    video_id,
+    start_date,
+    end_date,
+    duration_sec,
+    video_title,
+    clock_offset_sec,
+    scan_start_sec,
+    scan_end_sec,
+  } = options;
+  if (!/^[A-Za-z0-9_-]{6,32}$/.test(video_id)) {
+    throw new Error('Identificador de video inválido.');
+  }
+  await ensureAdsTable();
+
+  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('No hay una clave GEMINI_API_KEY configurada en el servidor para analizar frames de video.');
+  }
+
+  const dedupeKey = `${video_id}:frames`;
+  const existing = inFlightAnalyses.get(dedupeKey);
+  if (existing) {
+    const res = await existing;
+    return { ...res, added_frame_ads_count: 0 };
+  }
+
+  const controller = new AbortController();
+  const signal = controller.signal;
+  inFlightControllers.set(dedupeKey, controller);
+
+  const promise = (async (): Promise<VideoAdsAnalysisResult & { added_frame_ads_count: number }> => {
+    if (signal.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    let channelBrandKey = '';
+    let channelDisplayName = '';
+    try {
+      const chRes: any = await executeQuery(
+        `SELECT c.channel_name, c.channel
+         FROM public.live l
+         JOIN public.channels c ON l.channel_id = c.channel_id
+         WHERE l.video_id = $1
+         LIMIT 1`,
+        [video_id]
+      );
+      if (chRes.rows?.length > 0) {
+        channelDisplayName = String(chRes.rows[0].channel_name || '').trim();
+        channelBrandKey = normalizeBrandKey(channelDisplayName);
+      }
+    } catch {
+      // ignore channel lookup error
+    }
+
+    const totalDurationSec = await resolveVideoDurationSec(
+      video_id,
+      duration_sec,
+      start_date,
+      end_date
+    );
+
+    const rangeStart =
+      typeof scan_start_sec === 'number' && Number.isFinite(scan_start_sec) && scan_start_sec >= 0
+        ? Math.floor(scan_start_sec)
+        : 0;
+    const rangeEnd =
+      typeof scan_end_sec === 'number' && Number.isFinite(scan_end_sec) && scan_end_sec > rangeStart
+        ? Math.min(totalDurationSec, Math.ceil(scan_end_sec))
+        : totalDurationSec;
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        ads: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              brand: { type: Type.STRING },
+              category: { type: Type.STRING },
+              ad_type: { type: Type.STRING },
+              start_sec: { type: Type.INTEGER },
+              end_sec: { type: Type.INTEGER },
+              excerpt: { type: Type.STRING },
+              confidence: { type: Type.STRING },
+            },
+            required: ['brand', 'category', 'ad_type', 'start_sec', 'end_sec', 'excerpt', 'confidence'],
+          },
+        },
+      },
+      required: ['ads'],
+    };
+
+    const WINDOW_SEC = 1800; // 30-minute slices balance sharp frame reading with fast completion
+    const windows: Array<{ start: number; end: number; idx: number }> = [];
+    for (let s = rangeStart; s < rangeEnd; s += WINDOW_SEC) {
+      windows.push({ start: s, end: Math.min(rangeEnd, s + WINDOW_SEC), idx: windows.length });
+    }
+    if (windows.length === 0) {
+      windows.push({ start: rangeStart, end: Math.max(rangeStart + 120, rangeEnd), idx: 0 });
+    }
+
+    let workingModel: string | null = null;
+    const permanentlyFailedModels = new Set<string>();
+    const detectedFrameAds: DetectedAd[] = [];
+    const modelErrors: string[] = [];
+    let lastErrorMessage = '';
+    let directStreamUrlPromise: Promise<string | null> | null = null;
+    let succeededAnyWindow = false;
+
+    const getDirectStreamUrl = () => {
+      if (!directStreamUrlPromise) {
+        directStreamUrlPromise = resolveDirectStreamUrlViaInnerTube(video_id);
+      }
+      return directStreamUrlPromise;
+    };
+
+    const buildPromptForWindow = (winStart: number, winEnd: number) => `Sos un auditor experto en publicidad visual de programas de streaming de Argentina${
+      video_title ? ` (programa: "${video_title}"` : ''
+    }${channelDisplayName ? `${video_title ? ', canal: ' : ' (canal: '}"${channelDisplayName}")` : video_title ? ')' : ''}.
+Inspeccioná cuidadosamente los FRAMES DE VIDEO correspondientes al intervalo ${winStart}s–${winEnd}s (${formatSecLabel(
+      winStart
+    )} a ${formatSecLabel(winEnd)}) buscando EXCLUSIVAMENTE anuncios comerciales mostrados EN PANTALLA:
+
+QUÉ BUSCAR EN LOS FRAMES:
+- Banners inferiores / Zócalos ("lower thirds") con logos o textos de marcas, bancos, billeteras virtuales, apuestas, bebidas, telecomunicaciones, retail, delivery, apps o pauta oficial.
+- Sobreimpresos en pantalla ("Presenta...", "Auspicia...", recuadros de sponsor, códigos QR promocionales, links o descuentos en banner).
+- Placas comerciales o tandas mostradas visualmente.
+
+REGLAS ESTRICTAS:
+1. NO marques el logo o watermark del propio canal${channelDisplayName ? ` ("${channelDisplayName}")` : ''} ni zócalos puramente periodísticos/de tema de conversación si no muestran un anunciante comercial externo.
+2. "start_sec" y "end_sec" deben ser números enteros en SEGUNDOS ABSOLUTOS desde el inicio completo del video (entre ${winStart} y ${winEnd}) reflejando con precisión cuándo aparece y desaparece el banner (sin abarcar todo el bloque de 30 minutos salvo que sea real).
+3. "brand": nombre limpio y normalizado de la marca o anunciante visible en el banner/zócalo.
+4. "category": rubro breve (ej: "Fintech / Bancos", "Apuestas", "Delivery", "Bebidas", "Telecomunicaciones", "Retail", "Salud", "Automotriz", "Turismo", "Gobierno / Pauta", "Eventos / Shows", "Tecnología", "Otros").
+5. "ad_type": usá "Banner / Zócalo" para zócalos y banners en pantalla (o "Auspicio" / "Spot / Tanda" / "PNT" si es una placa o sobreimpreso distinto).
+6. "excerpt": transcripción exacta o descripción corta del texto/logo visible en el banner o zócalo (máx. 180 caracteres).
+7. "confidence": "alta" o "media".
+8. Si no se visualiza ningún banner ni anuncio comercial en este tramo, devolvé {"ads": []}.`;
+
+    const callWindowWithModel = async (
+      model: string,
+      winStart: number,
+      winEnd: number,
+      ffmpegFramesCacheRef: { value: Array<{ sec: number; base64: string }> | null }
+    ) => {
+      const config: any = {
+        responseMimeType: 'application/json',
+        responseSchema,
+      };
+      if (model === 'gemini-4-hydrogen') {
+        config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+      }
+
+      // Attempt 1: Native YouTube URL video frame inspection with videoMetadata clipping
+      try {
+        return await raceWithAbort(
+          ai.models.generateContent({
+            model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    fileData: {
+                      fileUri: `https://www.youtube.com/watch?v=${video_id}`,
+                    },
+                    videoMetadata: {
+                      startOffset: `${winStart}s`,
+                      endOffset: `${winEnd}s`,
+                      fps: 0.1,
+                    },
+                  },
+                  {
+                    text: buildPromptForWindow(winStart, winEnd),
+                  },
+                ],
+              },
+            ],
+            config,
+          }),
+          signal
+        );
+      } catch (uriErr: any) {
+        if (signal.aborted || uriErr?.message === 'ANALYSIS_ABORTED') {
+          throw new Error('ANALYSIS_ABORTED');
+        }
+        const uriMsg = String(uriErr?.message || '');
+        // For transient 503/429 server load, let the retry wrapper retry fileUri rather than prematurely falling back
+        if (isTransientGeminiError(uriMsg)) {
+          throw uriErr;
+        }
+        // Otherwise try direct stream extraction via InnerTube + ffmpeg if available
+        const streamUrl = await getDirectStreamUrl();
+        if (streamUrl) {
+          if (!ffmpegFramesCacheRef.value) {
+            ffmpegFramesCacheRef.value = await extractFfmpegFramesForWindow(
+              streamUrl,
+              winStart,
+              winEnd,
+              15,
+              signal
+            );
+          }
+          if (ffmpegFramesCacheRef.value.length > 0) {
+            const frameParts: any[] = [];
+            for (const fr of ffmpegFramesCacheRef.value) {
+              frameParts.push({ text: `Frame en ${fr.sec}s (${formatSecLabel(fr.sec)}):` });
+              frameParts.push({
+                inlineData: {
+                  mimeType: 'image/jpeg',
+                  data: fr.base64,
+                },
+              });
+            }
+            frameParts.push({ text: buildPromptForWindow(winStart, winEnd) });
+            return await raceWithAbort(
+              ai.models.generateContent({
+                model,
+                contents: [{ role: 'user', parts: frameParts }],
+                config,
+              }),
+              signal
+            );
+          }
+        }
+        throw uriErr;
+      }
+    };
+
+    const processWindow = async (win: { start: number; end: number; idx: number }): Promise<boolean> => {
+      if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+      const { start: winStart, end: winEnd, idx: wIdx } = win;
+
+      const modelsToTry: string[] = [];
+      if (workingModel && !permanentlyFailedModels.has(workingModel)) {
+        modelsToTry.push(workingModel);
+      }
+      for (const candidate of FRAME_AD_CANDIDATE_MODELS) {
+        if (!modelsToTry.includes(candidate) && !permanentlyFailedModels.has(candidate)) {
+          modelsToTry.push(candidate);
+        }
+      }
+      // If all models were marked temporarily unavailable earlier, try the lightest models once after a brief pause
+      if (modelsToTry.length === 0) {
+        await sleepWithAbort(2000, signal);
+        modelsToTry.push('gemini-2.5-flash', 'gemini-3.1-flash-lite');
+      }
+
+      const ffmpegFramesCacheRef: { value: Array<{ sec: number; base64: string }> | null } = {
+        value: null,
+      };
+
+      for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+        const model = modelsToTry[mIdx];
+        const hasSmallerFallback = mIdx < modelsToTry.length - 1;
+        if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+
+        // Retry at most once fast on 503 if a smaller fallback exists, or up to 3 attempts on the final model
+        const maxAttempts = hasSmallerFallback ? 2 : 3;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+          try {
+            const resp = await callWindowWithModel(model, winStart, winEnd, ffmpegFramesCacheRef);
+            if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+
+            const rawText = resp?.text || '';
+            if (!rawText) break;
+
+            const parsed = JSON.parse(rawText);
+            const list: any[] = Array.isArray(parsed?.ads) ? parsed.ads : [];
+            workingModel = model;
+            succeededAnyWindow = true;
+
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              const brand = String(item?.brand || '').trim();
+              const excerpt = String(item?.excerpt || '').replace(/\s+/g, ' ').trim();
+              if (!brand || !excerpt) continue;
+              const normItemBrand = normalizeBrandKey(brand);
+              if (
+                channelBrandKey &&
+                (normItemBrand === channelBrandKey ||
+                  (channelBrandKey.length >= 4 && normItemBrand.includes(channelBrandKey)))
+              ) {
+                continue;
+              }
+
+              let startSec = Math.round(Number(item.start_sec ?? winStart));
+              if (startSec < winStart && winStart > 0 && startSec <= WINDOW_SEC) {
+                startSec = winStart + startSec;
+              }
+              startSec = Math.max(winStart, Math.min(winEnd, startSec));
+              let endSec = Math.round(Number(item.end_sec ?? startSec + 15));
+              if (endSec < winStart && winStart > 0 && endSec <= WINDOW_SEC) {
+                endSec = winStart + endSec;
+              }
+              endSec = Math.max(startSec + 5, Math.min(winEnd + 30, endSec));
+
+              const rawAdType = String(item.ad_type || '').trim();
+              const adType: DetectedAd['ad_type'] = rawAdType
+                ? normalizeAdType(rawAdType)
+                : 'Banner / Zócalo';
+
+              detectedFrameAds.push({
+                id: `frame-${wIdx}-${i}-${startSec}`,
+                brand,
+                category: String(item.category || 'Publicidad en pantalla').trim(),
+                ad_type: adType,
+                start_sec: startSec,
+                end_sec: endSec,
+                duration_sec: Math.max(5, endSec - startSec),
+                excerpt: excerpt.slice(0, 220),
+                confidence: String(item.confidence || '').toLowerCase() === 'media' ? 'media' : 'alta',
+                source: 'video_frames',
+              });
+            }
+            return true;
+          } catch (err: any) {
+            if (signal.aborted || err?.message === 'ANALYSIS_ABORTED') {
+              throw new Error('ANALYSIS_ABORTED');
+            }
+            const msg = String(err?.message || '');
+            lastErrorMessage = msg;
+
+            const isQuota = isQuotaOrRateLimitError(msg);
+            const isUnavailable = isModelUnavailableError(msg);
+            const isOverloaded = isServerOverloadedError(msg);
+
+            // Switch immediately to smaller model if quota is exhausted or model is unavailable
+            if ((isQuota || isUnavailable) && hasSmallerFallback) {
+              permanentlyFailedModels.add(model);
+              if (workingModel === model) workingModel = null;
+              if (modelErrors.length < 10) {
+                modelErrors.push(`${model}: ${msg.slice(0, 140)}`);
+              }
+              console.warn(
+                `[frameAdDetector] ${model} ${isQuota ? 'quota/rate limit (429)' : 'unavailable'}, switching immediately to smaller model (${modelsToTry[mIdx + 1]})...`
+              );
+              break;
+            }
+
+            // Brief retry for 503/network glitches, then switch to smaller fallback
+            if ((isOverloaded || isQuota) && attempt < maxAttempts) {
+              const backoffMs = attempt * 900 + Math.floor(Math.random() * 400);
+              console.warn(
+                `[frameAdDetector] ${model} transient error (attempt ${attempt}/${maxAttempts}) on ${winStart}-${winEnd}s, retrying in ${backoffMs}ms...`
+              );
+              await sleepWithAbort(backoffMs, signal);
+              continue;
+            }
+
+            if (modelErrors.length < 10) {
+              modelErrors.push(`${model}: ${msg.slice(0, 140)}`);
+            }
+            if (isUnavailable || isQuota || isOverloaded) {
+              permanentlyFailedModels.add(model);
+            }
+            if (workingModel === model) {
+              workingModel = null;
+            }
+            console.warn(
+              `[frameAdDetector] ${model} failed on window ${winStart}-${winEnd}s:`,
+              msg.slice(0, 240)
+            );
+            break;
+          }
+        }
+      }
+
+      return false;
+    };
+
+    // Process window 0 first to confirm model availability & fast-fail if Gemini cannot inspect the video
+    const firstDone = await processWindow(windows[0]);
+    if (!firstDone) {
+      const detail = modelErrors.length > 0 ? modelErrors.join(' | ') : lastErrorMessage;
+      throw new Error(
+        detail
+          ? `No se pudieron analizar los frames del video con Gemini: ${detail.slice(0, 420)}`
+          : 'No se pudieron analizar los frames del video con Gemini.'
+      );
+    }
+
+    // Scan remaining windows in bounded parallel batches of 3 to stay fast & avoid HTTP timeouts
+    const CONCURRENCY = 3;
+    for (let startIdx = 1; startIdx < windows.length; startIdx += CONCURRENCY) {
+      if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+      const batch = windows.slice(startIdx, startIdx + CONCURRENCY);
+      const batchResults = await Promise.all(batch.map((w) => processWindow(w)));
+      // If a whole batch past window 0 fails cleanly (e.g. past actual video duration), stop scanning further
+      if (!batchResults.some(Boolean) && succeededAnyWindow) {
+        break;
+      }
+    }
+
+    const usedModel = workingModel || FRAME_AD_CANDIDATE_MODELS[0];
+
+    // Atomically merge detected frame banner ads into existing public.video_ads_cache WITHOUT deleting existing transcript ads
+    return withVideoWriteLock(video_id, async () => {
+      let existingResult: VideoAdsAnalysisResult | null = null;
+      let savedOffset =
+        clock_offset_sec !== undefined &&
+        clock_offset_sec !== null &&
+        Number.isFinite(Number(clock_offset_sec))
+          ? Math.round(Number(clock_offset_sec))
+          : 0;
+
+      try {
+        const existingRow: any = await executeQuery(
+          `SELECT result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec
+           FROM public.video_ads_cache
+           WHERE video_id = $1
+           LIMIT 1`,
+          [video_id]
+        );
+        if (existingRow.rows?.length > 0) {
+          const row = existingRow.rows[0];
+          const colOffset = Math.round(Number(row.clock_offset_sec) || 0);
+          if (colOffset !== 0) savedOffset = colOffset;
+          const parsed = JSON.parse(row.result_json) as VideoAdsAnalysisResult;
+          if (parsed && Array.isArray(parsed.ads)) {
+            existingResult = parsed;
+            if (colOffset === 0 && typeof parsed.clock_offset_sec === 'number') {
+              savedOffset = Math.round(parsed.clock_offset_sec);
+            }
+          }
+        }
+      } catch {
+        // ignore read error
+      }
+
+      const preservedExistingAds: DetectedAd[] = Array.isArray(existingResult?.ads)
+        ? existingResult.ads
+        : [];
+
+      const { ads: mergedAds, addedCount } = mergeAdsPreservingExisting(
+        preservedExistingAds,
+        detectedFrameAds
+      );
+
+      const mergedResult = finalizeResult(
+        video_id,
+        mergedAds,
+        existingResult?.caption_cues_analyzed ?? 0,
+        'gemini',
+        usedModel,
+        savedOffset
+      );
+
+      await executeQuery(
+        `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
+         VALUES ($1, $2, 'gemini', $3, $4, NOW())
+         ON CONFLICT (video_id)
+         DO UPDATE SET
+           result_json = EXCLUDED.result_json,
+           engine = EXCLUDED.engine,
+           version = EXCLUDED.version,
+           clock_offset_sec = EXCLUDED.clock_offset_sec,
+           updated_at = NOW()`,
+        [video_id, JSON.stringify(mergedResult), CACHE_VERSION, savedOffset]
+      );
+
+      return {
+        ...mergedResult,
+        added_frame_ads_count: addedCount,
+      };
+    });
   })();
 
   inFlightAnalyses.set(dedupeKey, promise);
