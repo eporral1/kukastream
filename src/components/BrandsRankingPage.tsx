@@ -4,7 +4,7 @@ import {
   Search,
   ChevronDown,
   ChevronRight,
-  Play,
+  Clock,
   RefreshCw,
   AlertCircle,
   Megaphone,
@@ -79,6 +79,116 @@ function normalizeMatchText(value: string): string {
     .trim();
 }
 
+function looksLikePeopleList(segment: string, requireComma: boolean): boolean {
+  const clean = String(segment || '').trim();
+  if (!clean) return false;
+  if (/[?¿!¡]/.test(clean)) return false;
+  if (requireComma && !clean.includes(',')) return false;
+  if (!clean.includes(',') && !/\s+[yY]\s+/.test(clean) && !clean.includes('&')) return false;
+
+  const parts = clean
+    .split(/\s*(?:,|(?:\s+[yY]\s+)|&)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length < 2) return false;
+  const shortParts = parts.filter((p) => p.split(/\s+/).length <= 5);
+  return shortParts.length >= Math.ceil(parts.length * 0.75);
+}
+
+function extractProgramTitle(rawTitle?: string | null, channelName?: string | null): string {
+  const original = String(rawTitle || '').trim();
+  if (!original) return 'Emisión';
+
+  let text = original
+    .replace(/^(?:[\u{1F300}-\u{1FAFF}\u2600-\u27BF]+\s*)+/u, '')
+    .replace(/^EN\s+VIVO\s*(?:[:|\-–—]\s*)?/i, '')
+    .replace(/(?:\s*[\u{1F300}-\u{1FAFF}\u2600-\u27BF]+)+\s*$/u, '')
+    .trim();
+
+  // Strip trailing pipe segments representing live badges, channel names, or person lists
+  for (let i = 0; i < 3; i++) {
+    const pipeIdx = text.lastIndexOf('|');
+    if (pipeIdx <= 0) break;
+    const left = text.slice(0, pipeIdx).trim();
+    const right = text.slice(pipeIdx + 1).trim();
+    const normRight = normalizeMatchText(right);
+    const normChannel = normalizeMatchText(channelName || '');
+    const isLiveOrChannelTail =
+      /^(?:en\s+)?vivo\b/.test(normRight) ||
+      /\ben\s+vivo$/.test(normRight) ||
+      (normChannel.length >= 3 && (normRight === normChannel || normRight.includes(normChannel))) ||
+      looksLikePeopleList(right, false);
+
+    if (left.length >= 3 && isLiveOrChannelTail) {
+      text = left;
+    } else {
+      break;
+    }
+  }
+
+  // Strip "con <Personas...>" when followed by capitalized names or @handles
+  const conMatch = text.match(
+    /\s+(?:[-–—|:]\s*)?(?:(?:EN\s+VIVO|En\s+Vivo|en\s+vivo)\s+)?(?:con|CON|Con)\s+(?!(?:EL|El|el|LA|La|la|LOS|Los|los|LAS|Las|las|UN|Un|un|UNA|Una|una|UNOS|Unos|unos|UNAS|Unas|unas|VOS|Vos|vos|NOSOTROS|Nosotros|nosotros|TODO|Todo|todo|MÁS|Más|más|MENOS|Menos|menos|SU|Su|su|MI|Mi|mi|TU|Tu|tu)\b)[A-ZÁÉÍÓÚÑ@#][\s\S]*$/
+  );
+  if (conMatch && conMatch.index !== undefined && conMatch.index >= 3) {
+    text = text.slice(0, conMatch.index).trim();
+  }
+
+  // Strip ": <Personas...>" when the right side looks like a list of names
+  const colonIdx = text.indexOf(':');
+  if (colonIdx >= 3) {
+    const left = text.slice(0, colonIdx).trim();
+    const right = text.slice(colonIdx + 1).trim();
+    if (left.length >= 3 && looksLikePeopleList(right, false)) {
+      text = left;
+    }
+  }
+
+  // Strip " - <Personas...>" when the right side is a comma-separated list of names
+  const dashMatch = text.match(/\s+[-–—]\s+/);
+  if (dashMatch && dashMatch.index !== undefined && dashMatch.index >= 3) {
+    const left = text.slice(0, dashMatch.index).trim();
+    const right = text.slice(dashMatch.index + dashMatch[0].length).trim();
+    if (left.length >= 3 && looksLikePeopleList(right, true)) {
+      text = left;
+    }
+  }
+
+  // Strip trailing "por <channelName>" if left behind after stripping host names
+  if (channelName && channelName.trim().length >= 3) {
+    const normChannel = normalizeMatchText(channelName);
+    const porMatch = text.match(/\s+por\s+([^\n]+)$/i);
+    if (porMatch && porMatch.index !== undefined && porMatch.index >= 3) {
+      const normPor = normalizeMatchText(porMatch[1]);
+      if (normPor === normChannel || normPor.includes(normChannel) || normChannel.includes(normPor)) {
+        text = text.slice(0, porMatch.index).trim();
+      }
+    }
+  }
+
+  text = text
+    .replace(/\s+(?:EN\s+VIVO|VIVO)\s*$/i, '')
+    .replace(/[\s\-–—:|]+$/, '')
+    .trim();
+
+  return text.length >= 2 ? text : original;
+}
+
+function formatAppearanceClockTime(clockTimeLabel: string | null | undefined, broadcastDate?: string): string {
+  if (clockTimeLabel) {
+    const clean = String(clockTimeLabel).trim();
+    const m = clean.match(/^(\d{1,2}:\d{2})/);
+    if (m) return `${m[1].padStart(5, '0')} hs`;
+  }
+  if (broadcastDate) {
+    const formatted = formatArgentinaDateTime(broadcastDate);
+    const m = formatted.match(/(\d{2}:\d{2})\s*hs$/i);
+    if (m) return `${m[1]} hs`;
+  }
+  return 'Ver emisión';
+}
+
 interface BrandsRankingPageProps {
   initialBrand?: string;
   onBack: () => void;
@@ -105,7 +215,7 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortBy, setSortBy] = useState<RankingSortOption>('avg_viewers');
+  const [sortBy, setSortBy] = useState<RankingSortOption>('ads_count');
   const [expandedBrandKey, setExpandedBrandKey] = useState<string | null>(null);
   const appliedInitialBrandRef = useRef<string>('');
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -247,7 +357,7 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
               Marcas y PNTs detectados
             </h1>
             <p className="text-sm text-slate-600 max-w-2xl">
-              Todas las marcas relevadas en emisiones medidas, su cantidad de PNTs o anuncios y la audiencia concurrente promedio en el instante exacto de cada aparición. Hacé clic en una marca para ver cada video y timestamp.
+              Todas las marcas relevadas en emisiones medidas, su cantidad de PNTs o anuncios y la audiencia concurrente promedio en el instante exacto de cada aparición. Hacé clic en una marca para ver cada programa y horario.
             </p>
           </div>
 
@@ -336,8 +446,8 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
             onChange={(e) => setSortBy(e.target.value as RankingSortOption)}
             className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none cursor-pointer"
           >
-            <option value="avg_viewers">Mayor audiencia promedio</option>
             <option value="ads_count">Más PNTs / anuncios</option>
+            <option value="avg_viewers">Mayor audiencia promedio</option>
             <option value="peak_viewers">Mayor pico en timestamp</option>
             <option value="alpha">Alfabético (A–Z)</option>
           </select>
@@ -555,8 +665,8 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
 
                   {/* Inline Drill-Down: All Video Appearances & Timestamp Viewers */}
                   {isExpanded && (
-                    <div className="bg-slate-50/80 border-t border-slate-200 px-4 sm:px-6 py-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pb-1">
+                    <div className="bg-slate-50/80 border-t border-slate-200 px-4 sm:px-6 pt-3 pb-1.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pb-0.5">
                         <span className="font-bold text-slate-800">
                           Apariciones detectadas de {brand.brand} ({brand.appearances.length})
                         </span>
@@ -566,7 +676,14 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
                       </div>
 
                       <div className="divide-y divide-slate-200/80 border-t border-slate-200/80">
-                        {brand.appearances.map((app) => {
+                        {[...brand.appearances]
+                          .sort((a, b) => {
+                            if (b.viewers_at_timestamp !== a.viewers_at_timestamp) {
+                              return b.viewers_at_timestamp - a.viewers_at_timestamp;
+                            }
+                            return a.start_sec - b.start_sec;
+                          })
+                          .map((app) => {
                           const jumpHref = `/brands/${encodeURIComponent(
                             app.stream_key
                           )}?brand=${encodeURIComponent(brand.brand)}&t=${Math.floor(
@@ -576,22 +693,22 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
                           return (
                             <div
                               key={`${app.stream_key}-${app.id}-${app.start_sec}`}
-                              className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                              className="py-3 last:pb-1.5 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-6"
                             >
-                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (app.channel) onNavigateChannel(app.channel);
                                   }}
-                                  className="shrink-0 mt-0.5 cursor-pointer"
+                                  className="shrink-0 cursor-pointer flex items-center justify-center"
                                   title={`Ver canal ${app.channel_name}`}
                                 >
                                   <img
                                     src={app.thumb}
                                     alt={app.channel_name}
-                                    className="w-9 h-9 rounded-full object-cover border border-slate-200"
+                                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border border-slate-200 shadow-2xs"
                                     onError={(e) => {
                                       (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${app.video_id}/hqdefault.jpg`;
                                     }}
@@ -599,7 +716,7 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
                                 </button>
 
                                 <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500">
+                                  <div className="flex items-center gap-1.5 flex-wrap text-xs sm:text-sm text-slate-500">
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -622,6 +739,7 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
 
                                   <a
                                     href={jumpHref}
+                                    title={app.video_title}
                                     onClick={(e) => {
                                       e.preventDefault();
                                       trackEvent('brands_ranking_open_appearance', {
@@ -635,20 +753,14 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
                                         seekSec: app.start_sec,
                                       });
                                     }}
-                                    className="block text-sm font-bold text-slate-900 hover:text-blue-700 transition-colors leading-snug"
+                                    className="block text-base sm:text-lg font-extrabold text-slate-950 hover:text-blue-700 transition-colors leading-snug tracking-tight"
                                   >
-                                    {app.video_title}
+                                    {extractProgramTitle(app.video_title, app.channel_name)}
                                   </a>
-
-                                  {app.excerpt && (
-                                    <p className="text-xs text-slate-600 line-clamp-2">
-                                      “{app.excerpt}”
-                                    </p>
-                                  )}
                                 </div>
                               </div>
 
-                              <div className="flex items-center justify-between md:justify-end gap-4 sm:gap-6 shrink-0 pl-12 md:pl-0">
+                              <div className="flex items-center justify-between md:justify-end gap-4 sm:gap-6 shrink-0 pl-[62px] md:pl-0">
                                 <a
                                   href={jumpHref}
                                   onClick={(e) => {
@@ -664,26 +776,19 @@ export const BrandsRankingPage: React.FC<BrandsRankingPageProps> = ({
                                       seekSec: app.start_sec,
                                     });
                                   }}
-                                  className="inline-flex items-center gap-1.5 font-mono text-xs font-bold px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-slate-950 border border-amber-300/80 tabular-nums whitespace-nowrap shrink-0 transition-colors"
-                                  title="Reproducir video en el timestamp detectado"
+                                  className="inline-flex items-center justify-center gap-1.5 text-sm sm:text-[15px] font-extrabold px-3.5 py-2 min-w-[110px] rounded-xl bg-amber-100 hover:bg-amber-200 text-slate-950 border border-amber-300/90 tabular-nums whitespace-nowrap shrink-0 transition-colors"
+                                  title="Reproducir emisión en este horario"
                                 >
-                                  <Play className="w-3 h-3 fill-current" />
-                                  <span>{formatOffsetTime(app.start_sec)}</span>
-                                  {app.clock_time_label && (
-                                    <span className="text-[11px] font-medium text-slate-600">
-                                      ({app.clock_time_label.slice(0, 5)} hs)
-                                    </span>
-                                  )}
+                                  <Clock className="w-4 h-4 text-amber-800 shrink-0" />
+                                  <span>{formatAppearanceClockTime(app.clock_time_label, app.broadcast_date)}</span>
                                 </a>
 
-                                <div className="text-right min-w-[115px]">
-                                  <div className="inline-flex items-center justify-end gap-1.5 font-black text-base text-blue-700 tabular-nums">
-                                    <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                    <span>{formatNumber(app.viewers_at_timestamp)}</span>
-                                  </div>
-                                  <div className="text-[10px] font-medium text-slate-500">
-                                    espectadores al detectar
-                                  </div>
+                                <div
+                                  className="inline-flex items-center justify-end gap-2 font-black text-xl sm:text-2xl text-blue-700 tabular-nums leading-none w-[132px] sm:w-[152px] shrink-0"
+                                  title={`${formatNumber(app.viewers_at_timestamp)} espectadores`}
+                                >
+                                  <Users className="w-5 h-5 text-blue-600 shrink-0" />
+                                  <span>{formatNumber(app.viewers_at_timestamp)}</span>
                                 </div>
                               </div>
                             </div>

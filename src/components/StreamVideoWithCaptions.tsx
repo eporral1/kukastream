@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { Subtitles, Play, Pause, RefreshCw, Clock, Users, List, Megaphone, Square, Volume2, VolumeX, Maximize2 } from 'lucide-react';
+import { Subtitles, Play, Pause, RefreshCw, Clock, Users, List, Megaphone, Square, Volume2, VolumeX, Maximize2, CheckCircle2 } from 'lucide-react';
 import { MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
 import { VideoAdsPanel, VideoAdsAnalysis, DetectedAdItem } from './VideoAdsPanel';
@@ -573,6 +573,66 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         ad_clock_offset_sec: currentAdClockOffset,
         clock_offset_sec: clockOffsetSecRef.current,
       });
+    },
+    [videoId, enqueueDbPatch]
+  );
+
+  // Global timestamp shift across ALL detected PNTs/ads at once (e.g. trimmed VOD start)
+  const handleAdjustGlobalTimestampOffset = useCallback(
+    (deltaSec: number | null) => {
+      const current = adsAnalysisRef.current;
+      if (!current || !Array.isArray(current.ads)) return;
+
+      const prevOffset = Math.round(Number(current.timestamp_offset_sec) || 0);
+      const isReset = deltaSec === null;
+      const appliedShift = isReset ? -prevOffset : Math.round(Number(deltaSec) || 0);
+      const nextOffset = isReset ? 0 : prevOffset + appliedShift;
+
+      const nextAds =
+        appliedShift === 0
+          ? current.ads
+          : current.ads.map((ad) => {
+              const prevStart = Math.max(0, Number(ad.start_sec) || 0);
+              const origDuration = Math.max(
+                5,
+                Number(ad.duration_sec) || Math.max(5, (Number(ad.end_sec) || prevStart + 15) - prevStart)
+              );
+              const nextStart = Math.max(0, Math.round(prevStart + appliedShift));
+              const actualDelta = nextStart - prevStart;
+              const nextEnd = Math.max(
+                nextStart + 5,
+                Math.round((Number(ad.end_sec) || prevStart + origDuration) + actualDelta)
+              );
+              return {
+                ...ad,
+                start_sec: nextStart,
+                end_sec: nextEnd,
+                duration_sec: Math.max(5, nextEnd - nextStart),
+              };
+            });
+
+      const nextAnalysis: VideoAdsAnalysis = {
+        ...current,
+        timestamp_offset_sec: nextOffset === 0 ? undefined : nextOffset,
+        total_ad_seconds: nextAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0),
+        ads: nextAds,
+      };
+
+      adsAnalysisRef.current = nextAnalysis;
+      setAdsAnalysis(nextAnalysis);
+
+      if (!videoId) return;
+      enqueueDbPatch(
+        isReset
+          ? {
+              video_id: videoId,
+              reset_timestamps_offset: true,
+            }
+          : {
+              video_id: videoId,
+              shift_timestamps_delta: appliedShift,
+            }
+      );
     },
     [videoId, enqueueDbPatch]
   );
@@ -2317,11 +2377,16 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
                     className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border transition-colors cursor-pointer ${
                       showTranscriptList
                         ? 'bg-white/15 text-white border-white/30'
-                        : 'bg-gray-800 text-gray-300 border-gray-700 hover:text-white'
+                        : 'bg-emerald-950/70 text-emerald-200 border-emerald-600/60 hover:bg-emerald-900/80 hover:text-white'
                     }`}
+                    title="Captions guardados en caché"
                   >
-                    <List className="w-3 h-3" />
-                    <span>{showTranscriptList ? 'Ocultar transcripción' : 'Transcripción'}</span>
+                    {showTranscriptList ? (
+                      <List className="w-3 h-3" />
+                    ) : (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                    )}
+                    <span>{showTranscriptList ? 'Ocultar transcripción' : 'Transcripción (Captions ✓)'}</span>
                   </button>
                 ) : allowCaptionDownload && captionStatus !== 'downloading' ? (
                   <button
@@ -2355,6 +2420,16 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               hideReanalyze={hideReanalyze || !allowAnalyzeAds}
               onAdjustAdTimestamp={allowAdTimestampAdjust ? handleAdjustAdTimestamp : undefined}
               onAdjustAdClockOffset={allowAdTimestampAdjust ? handleAdjustAdClockOffset : undefined}
+              globalClockOffsetSec={clockOffsetSec}
+              onAdjustGlobalClockOffset={
+                !hideClockAdjustment && allowAdTimestampAdjust ? adjustClockOffset : undefined
+              }
+              globalTimestampOffsetSec={adsAnalysis?.timestamp_offset_sec ?? 0}
+              onAdjustGlobalTimestampOffset={
+                !hideClockAdjustment && allowAdTimestampAdjust
+                  ? handleAdjustGlobalTimestampOffset
+                  : undefined
+              }
               onRenameAdBrand={allowAdTimestampAdjust ? handleRenameAdBrand : undefined}
               onDeleteSingleAd={allowAdTimestampAdjust ? handleDeleteSingleAd : undefined}
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}
@@ -2442,6 +2517,16 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               scrollableStandalone={scrollableStandaloneAds && !isSideBySideActive}
               onAdjustAdTimestamp={allowAdTimestampAdjust ? handleAdjustAdTimestamp : undefined}
               onAdjustAdClockOffset={allowAdTimestampAdjust ? handleAdjustAdClockOffset : undefined}
+              globalClockOffsetSec={clockOffsetSec}
+              onAdjustGlobalClockOffset={
+                !hideClockAdjustment && allowAdTimestampAdjust ? adjustClockOffset : undefined
+              }
+              globalTimestampOffsetSec={adsAnalysis?.timestamp_offset_sec ?? 0}
+              onAdjustGlobalTimestampOffset={
+                !hideClockAdjustment && allowAdTimestampAdjust
+                  ? handleAdjustGlobalTimestampOffset
+                  : undefined
+              }
               onRenameAdBrand={allowAdTimestampAdjust ? handleRenameAdBrand : undefined}
               onDeleteSingleAd={allowAdTimestampAdjust ? handleDeleteSingleAd : undefined}
               onDeleteAds={allowDeleteAds ? handleDeleteAds : undefined}

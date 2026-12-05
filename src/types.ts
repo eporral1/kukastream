@@ -124,6 +124,7 @@ export interface Stream {
   subs?: number;
   engagement_score?: number;
   captions?: string;
+  has_captions?: boolean;
   political_analysis?: any;
 }
 

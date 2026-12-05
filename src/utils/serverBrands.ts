@@ -193,9 +193,43 @@ async function ensureAdsCacheTableSafe(): Promise<boolean> {
   }
 }
 
+function computeAdsMentionAvgViewers(
+  ads: DetectedAd[],
+  points: MinuteTimelinePoint[],
+  videoFirstMs: number | null,
+  entryClockOffsetSec: number,
+  fallbackViewers: number
+): number {
+  if (!ads || ads.length === 0) {
+    return Math.max(0, Math.round(fallbackViewers || 0));
+  }
+  let sum = 0;
+  for (const ad of ads) {
+    const startSec = Math.max(0, Number(ad.start_sec) || 0);
+    const effectiveOffsetSec =
+      startSec + entryClockOffsetSec + Number(ad.clock_offset_sec || 0);
+    const targetMs =
+      videoFirstMs !== null ? videoFirstMs + Math.round(effectiveOffsetSec * 1000) : null;
+    const { viewers } = interpolateViewersAtTimestamp(points, targetMs, fallbackViewers);
+    sum += viewers;
+  }
+  return Math.round(sum / ads.length);
+}
+
+function compareMeasuredBrandStreams(a: BrandMeasuredStream, b: BrandMeasuredStream): number {
+  if (b.ads_count !== a.ads_count) return b.ads_count - a.ads_count;
+  if (b.avg_viewers !== a.avg_viewers) return b.avg_viewers - a.avg_viewers;
+  if (b.total_ad_seconds !== a.total_ad_seconds) return b.total_ad_seconds - a.total_ad_seconds;
+  const aMs = parseDbTimestampMs(a.start_date) || 0;
+  const bMs = parseDbTimestampMs(b.start_date) || 0;
+  return bMs - aMs;
+}
+
 /**
- * Lists all individual broadcasts whose commercial ads / PNTs have been measured in `public.video_ads_cache`.
- * For eternal channels (multiple shows sharing one video_id), splits by program using a deterministic title hash.
+ * Lists one measured broadcast per channel (the one with the most detected ads) from `public.video_ads_cache`.
+ * For eternal channels (multiple shows sharing one video_id), splits by program using a deterministic title hash
+ * before selecting the top emission per channel. `avg_viewers` reflects the average concurrent viewers at each
+ * detected ad mention timestamp.
  */
 export async function listMeasuredBrandStreams(): Promise<{
   summary: BrandsListSummary;
@@ -221,7 +255,7 @@ export async function listMeasuredBrandStreams(): Promise<{
     `SELECT video_id, result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec, updated_at
      FROM public.video_ads_cache
      ORDER BY updated_at DESC
-     LIMIT 200`
+     LIMIT 500`
   );
 
   interface ParsedCacheEntry {
@@ -321,7 +355,7 @@ export async function listMeasuredBrandStreams(): Promise<{
     }
   }
 
-  // 3. Aggregate minute-level viewer stats per video_id (avg_viewers, max_viewers, first/last measurement)
+  // 3. Aggregate minute-level viewer stats per video_id & load timeline points for mention interpolation
   const videoStatsMap = new Map<
     string,
     { avg_viewers: number; peak_viewers: number; first_date: string | null; last_date: string | null }
@@ -348,6 +382,43 @@ export async function listMeasuredBrandStreams(): Promise<{
     }
   } catch (err) {
     console.warn('[serverBrands] Error querying public.minute video stats:', err);
+  }
+
+  const pointsByVideo = new Map<string, MinuteTimelinePoint[]>();
+  try {
+    const ptsRes: any = await executeQuery(
+      `SELECT video_id, scrape_date, video_title, concurrent_viewers
+       FROM public.minute
+       WHERE video_id = ANY($1)
+       ORDER BY video_id, scrape_date ASC`,
+      [videoIds]
+    );
+    for (const row of ptsRes.rows || []) {
+      const vid = String(row.video_id);
+      const rawDate = row.scrape_date ? new Date(row.scrape_date).toISOString() : null;
+      const tMs = parseDbTimestampMs(rawDate);
+      if (tMs === null) continue;
+      const viewers = Number(row.concurrent_viewers);
+      if (isNaN(viewers)) continue;
+
+      let arr = pointsByVideo.get(vid);
+      if (!arr) {
+        arr = [];
+        pointsByVideo.set(vid, arr);
+      }
+      const pt: MinuteTimelinePoint = {
+        tMs,
+        viewers,
+        video_title: row.video_title ? String(row.video_title) : null,
+      };
+      if (arr.length > 0 && arr[arr.length - 1].tMs === tMs) {
+        arr[arr.length - 1] = pt;
+      } else {
+        arr.push(pt);
+      }
+    }
+  } catch (err) {
+    console.warn('[serverBrands] Error querying public.minute timeline points:', err);
   }
 
   // 4. For eternal channel video_ids, query distinct programs grouped by (video_id, video_title)
@@ -388,9 +459,8 @@ export async function listMeasuredBrandStreams(): Promise<{
     }
   }
 
-  // 5. Assemble final list of measured individual emissions
-  const streams: BrandMeasuredStream[] = [];
-  const globalBrandCount = new Map<string, number>();
+  // 5. Assemble all candidate emissions, then keep only the single emission with the most ads per channel
+  const candidateStreams: BrandMeasuredStream[] = [];
 
   for (const entry of cacheEntries) {
     const meta = liveMap.get(entry.video_id);
@@ -399,11 +469,14 @@ export async function listMeasuredBrandStreams(): Promise<{
 
     const isEternal = meta.type === 'eternal';
     const vStats = videoStatsMap.get(entry.video_id);
+    const points = pointsByVideo.get(entry.video_id) || [];
     const allAds: DetectedAd[] = Array.isArray(entry.parsed.ads) ? entry.parsed.ads : [];
     const videoFirstDate =
       vStats?.first_date ||
       (meta.start_date ? new Date(meta.start_date).toISOString() : null) ||
       (meta.scrape_date ? new Date(meta.scrape_date).toISOString() : new Date().toISOString());
+    const videoFirstMs =
+      points.length > 0 ? points[0].tMs : parseDbTimestampMs(videoFirstDate);
 
     if (isEternal) {
       const rawPrograms = eternalProgramsByVideo.get(entry.video_id) || [];
@@ -434,7 +507,6 @@ export async function listMeasuredBrandStreams(): Promise<{
       }
 
       const programs = Array.from(dedupByHash.values());
-      const videoFirstMs = parseDbTimestampMs(videoFirstDate);
       const matchedItems: BrandMeasuredStream[] = [];
 
       if (programs.length > 0 && videoFirstMs !== null) {
@@ -462,6 +534,13 @@ export async function listMeasuredBrandStreams(): Promise<{
               new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
             );
             const adSeconds = progAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
+            const mentionAvgViewers = computeAdsMentionAvgViewers(
+              progAds,
+              points,
+              videoFirstMs,
+              entry.clock_offset_sec,
+              Number(prog.avg_viewers || 0)
+            );
             matchedItems.push({
               stream_key: `${entry.video_id}--${prog.title_hash}`,
               video_id: entry.video_id,
@@ -475,7 +554,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               start_date: new Date(prog.start_time).toISOString(),
               video_start_date: videoFirstDate,
               scrape_date: new Date(prog.end_time).toISOString(),
-              avg_viewers: Number(prog.avg_viewers || 0),
+              avg_viewers: mentionAvgViewers,
               peak_viewers: Number(prog.peak_viewers || prog.avg_viewers || 0),
               ads_count: progAds.length,
               unique_brands: brands,
@@ -491,20 +570,7 @@ export async function listMeasuredBrandStreams(): Promise<{
       }
 
       if (matchedItems.length > 0) {
-        // Keep only the single title emission with the most detected ads for this eternal video_id
-        matchedItems.sort((a, b) => {
-          if (b.ads_count !== a.ads_count) return b.ads_count - a.ads_count;
-          if (b.total_ad_seconds !== a.total_ad_seconds) return b.total_ad_seconds - a.total_ad_seconds;
-          if (b.peak_viewers !== a.peak_viewers) return b.peak_viewers - a.peak_viewers;
-          const aMs = parseDbTimestampMs(a.start_date) || 0;
-          const bMs = parseDbTimestampMs(b.start_date) || 0;
-          return bMs - aMs;
-        });
-        const bestItem = matchedItems[0];
-        streams.push(bestItem);
-        for (const b of bestItem.unique_brands) {
-          globalBrandCount.set(b, (globalBrandCount.get(b) || 0) + 1);
-        }
+        candidateStreams.push(...matchedItems);
       } else if (allAds.length > 0) {
         // Fallback: attach full video's measured ads to its most recent program group (or live row)
         const fallbackProg = programs[0];
@@ -519,7 +585,17 @@ export async function listMeasuredBrandStreams(): Promise<{
             new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
           );
           const adSeconds = allAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
-          streams.push({
+          const fallbackViewers = Number(
+            fallbackProg?.avg_viewers || vStats?.avg_viewers || meta.concurrent_viewers || 0
+          );
+          const mentionAvgViewers = computeAdsMentionAvgViewers(
+            allAds,
+            points,
+            videoFirstMs,
+            entry.clock_offset_sec,
+            fallbackViewers
+          );
+          candidateStreams.push({
             stream_key: `${entry.video_id}--${tHash}`,
             video_id: entry.video_id,
             title_hash: tHash,
@@ -538,7 +614,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               : meta.scrape_date
               ? new Date(meta.scrape_date).toISOString()
               : videoFirstDate,
-            avg_viewers: Number(fallbackProg?.avg_viewers || vStats?.avg_viewers || meta.concurrent_viewers || 0),
+            avg_viewers: mentionAvgViewers,
             peak_viewers: Number(fallbackProg?.peak_viewers || vStats?.peak_viewers || meta.old_viewers || meta.concurrent_viewers || 0),
             ads_count: allAds.length,
             unique_brands: brands,
@@ -549,9 +625,6 @@ export async function listMeasuredBrandStreams(): Promise<{
             clock_offset_sec: entry.clock_offset_sec,
             analyzed_at: entry.updated_at,
           });
-          for (const b of brands) {
-            globalBrandCount.set(b, (globalBrandCount.get(b) || 0) + 1);
-          }
         }
       }
     } else {
@@ -566,10 +639,19 @@ export async function listMeasuredBrandStreams(): Promise<{
         new Set(govAds.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
       );
       const adSeconds = allAds.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
-      const avgViewers = Number(vStats?.avg_viewers || meta.concurrent_viewers || meta.old_viewers || 0);
+      const fallbackViewers = Number(
+        vStats?.avg_viewers || meta.concurrent_viewers || meta.old_viewers || 0
+      );
+      const mentionAvgViewers = computeAdsMentionAvgViewers(
+        allAds,
+        points,
+        videoFirstMs,
+        entry.clock_offset_sec,
+        fallbackViewers
+      );
       const peakViewers = Number(vStats?.peak_viewers || meta.old_viewers || meta.concurrent_viewers || 0);
 
-      streams.push({
+      candidateStreams.push({
         stream_key: entry.video_id,
         video_id: entry.video_id,
         title_hash: null,
@@ -588,7 +670,7 @@ export async function listMeasuredBrandStreams(): Promise<{
         scrape_date: meta.scrape_date
           ? new Date(meta.scrape_date).toISOString()
           : vStats?.last_date || videoFirstDate,
-        avg_viewers: avgViewers,
+        avg_viewers: mentionAvgViewers,
         peak_viewers: peakViewers,
         ads_count: allAds.length,
         unique_brands: brands,
@@ -599,19 +681,31 @@ export async function listMeasuredBrandStreams(): Promise<{
         clock_offset_sec: entry.clock_offset_sec,
         analyzed_at: entry.updated_at,
       });
-
-      for (const b of brands) {
-        globalBrandCount.set(b, (globalBrandCount.get(b) || 0) + 1);
-      }
     }
   }
 
-  // Sort by most recent broadcast start_date descending (or avg_viewers if same date)
-  streams.sort((a, b) => {
-    const aMs = parseDbTimestampMs(a.start_date) || 0;
-    const bMs = parseDbTimestampMs(b.start_date) || 0;
-    return bMs - aMs || b.avg_viewers - a.avg_viewers;
-  });
+  // Keep only ONE emission per channel: the one with the most detected ads
+  const bestByChannel = new Map<string, BrandMeasuredStream>();
+  for (const item of candidateStreams) {
+    const channelKey = (item.channel_id || item.channel || item.stream_key || '')
+      .trim()
+      .toLowerCase();
+    if (!channelKey) continue;
+    const existing = bestByChannel.get(channelKey);
+    if (!existing || compareMeasuredBrandStreams(item, existing) < 0) {
+      bestByChannel.set(channelKey, item);
+    }
+  }
+
+  // Default order: ads_count descending (with tie-breakers: avg_viewers, total_ad_seconds, start_date)
+  const streams = Array.from(bestByChannel.values()).sort(compareMeasuredBrandStreams);
+
+  const globalBrandCount = new Map<string, number>();
+  for (const item of streams) {
+    for (const b of item.unique_brands || []) {
+      globalBrandCount.set(b, (globalBrandCount.get(b) || 0) + 1);
+    }
+  }
 
   const totalAds = streams.reduce((s, x) => s + x.ads_count, 0);
   const totalAdSeconds = streams.reduce((s, x) => s + x.total_ad_seconds, 0);
@@ -1413,6 +1507,9 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
       Array.from(acc.categoryVotes.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
 
     acc.appearances.sort((a, b) => {
+      if (b.viewers_at_timestamp !== a.viewers_at_timestamp) {
+        return b.viewers_at_timestamp - a.viewers_at_timestamp;
+      }
       const bMs = parseDbTimestampMs(b.broadcast_date) || 0;
       const aMs = parseDbTimestampMs(a.broadcast_date) || 0;
       if (bMs !== aMs) return bMs - aMs;
@@ -1438,8 +1535,8 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
   }
 
   brands.sort((a, b) => {
-    if (b.avg_viewers !== a.avg_viewers) return b.avg_viewers - a.avg_viewers;
     if (b.ads_count !== a.ads_count) return b.ads_count - a.ads_count;
+    if (b.avg_viewers !== a.avg_viewers) return b.avg_viewers - a.avg_viewers;
     if (b.peak_viewers !== a.peak_viewers) return b.peak_viewers - a.peak_viewers;
     return a.brand.localeCompare(b.brand);
   });

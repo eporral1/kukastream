@@ -7,6 +7,7 @@ import {
   getCachedVideoAds,
   updateVideoAdsClockOffset,
   updateSingleAd,
+  shiftAllAdsTimestamps,
   deleteSingleAd,
   deleteVideoAdsCache,
 } from '../utils/serverAdDetector.ts';
@@ -134,6 +135,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(500).json({
           success: false,
           error: err.message || 'Error al actualizar el anuncio.',
+        });
+      }
+    }
+
+    if (
+      sourceParams.shift_timestamps_delta !== undefined ||
+      sourceParams.reset_timestamps_offset !== undefined
+    ) {
+      const isReset =
+        sourceParams.reset_timestamps_offset === true ||
+        sourceParams.reset_timestamps_offset === '1' ||
+        sourceParams.reset_timestamps_offset === 'true';
+      const rawDelta = Number(sourceParams.shift_timestamps_delta ?? 0);
+      const safeDelta = Number.isFinite(rawDelta) ? Math.round(rawDelta) : 0;
+      try {
+        const updated = await shiftAllAdsTimestamps(videoId, safeDelta, isReset);
+        return res.status(200).json({
+          success: true,
+          video_id: videoId,
+          ...updated,
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          success: false,
+          error: err.message || 'Error al ajustar los timestamps.',
         });
       }
     }

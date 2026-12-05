@@ -34,6 +34,7 @@ export interface VideoAdsAnalysisResult {
   model?: string;
   cached?: boolean;
   clock_offset_sec?: number;
+  timestamp_offset_sec?: number;
   analyzed_at: string;
 }
 
@@ -845,6 +846,95 @@ export async function updateSingleAdTimestamp(
     start_sec: res.ad?.start_sec ?? Math.max(0, Math.round(Number(startSec) || 0)),
     end_sec: res.ad?.end_sec ?? Math.max(5, Math.round(Number(endSec ?? startSec + 15))),
   };
+}
+
+/**
+ * Shifts all detected ads' video timestamps (start_sec / end_sec) by `deltaSec` (or resets `timestamp_offset_sec` to 0)
+ * atomically inside `public.video_ads_cache.result_json`.
+ */
+export async function shiftAllAdsTimestamps(
+  videoId: string,
+  deltaSec: number,
+  reset = false
+): Promise<{
+  updated: boolean;
+  timestamp_offset_sec: number;
+  ads?: DetectedAd[];
+  total_ad_seconds?: number;
+}> {
+  await ensureAdsTable();
+
+  return withVideoWriteLock(videoId, async () => {
+    try {
+      const existing: any = await executeQuery(
+        `SELECT result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec
+         FROM public.video_ads_cache
+         WHERE video_id = $1
+         LIMIT 1`,
+        [videoId]
+      );
+      if (!existing.rows?.length) {
+        return { updated: false, timestamp_offset_sec: 0 };
+      }
+
+      const row = existing.rows[0];
+      const parsed = JSON.parse(row.result_json) as VideoAdsAnalysisResult;
+      if (!parsed || !Array.isArray(parsed.ads)) {
+        return { updated: false, timestamp_offset_sec: 0 };
+      }
+
+      const prevOffset = Math.round(Number(parsed.timestamp_offset_sec) || 0);
+      const appliedShift = reset ? -prevOffset : Math.round(Number(deltaSec) || 0);
+      const nextOffset = reset ? 0 : prevOffset + appliedShift;
+
+      if (appliedShift !== 0) {
+        parsed.ads = parsed.ads.map((ad) => {
+          const prevStart = Math.max(0, Number(ad.start_sec) || 0);
+          const origDuration = Math.max(
+            5,
+            Number(ad.duration_sec) || Math.max(5, (Number(ad.end_sec) || prevStart + 15) - prevStart)
+          );
+          const nextStart = Math.max(0, Math.round(prevStart + appliedShift));
+          const actualDelta = nextStart - prevStart;
+          const nextEnd = Math.max(
+            nextStart + 5,
+            Math.round((Number(ad.end_sec) || prevStart + origDuration) + actualDelta)
+          );
+          return {
+            ...ad,
+            start_sec: nextStart,
+            end_sec: nextEnd,
+            duration_sec: Math.max(5, nextEnd - nextStart),
+          };
+        });
+      }
+
+      if (nextOffset === 0) {
+        delete parsed.timestamp_offset_sec;
+      } else {
+        parsed.timestamp_offset_sec = nextOffset;
+      }
+
+      parsed.total_ad_seconds = parsed.ads.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0);
+
+      await executeQuery(
+        `UPDATE public.video_ads_cache
+         SET result_json = $2, updated_at = NOW()
+         WHERE video_id = $1`,
+        [videoId, JSON.stringify(parsed)]
+      );
+
+      return {
+        updated: true,
+        timestamp_offset_sec: nextOffset,
+        ads: parsed.ads,
+        total_ad_seconds: parsed.total_ad_seconds,
+      };
+    } catch (err) {
+      console.warn('[adDetector] Could not shift all ad timestamps:', err);
+      return { updated: false, timestamp_offset_sec: 0 };
+    }
+  });
 }
 
 /**

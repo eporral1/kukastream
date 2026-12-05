@@ -17,7 +17,7 @@ import {
 import { fetchGlobalCrossChannelCommentators } from './src/utils/serverCommentators.ts';
 import { generateVideoHateSpeechAnalysis } from './src/utils/serverPoliticalAnalysis.ts';
 import { calculateChannelEngagement, calculateStreamEngagement } from './src/utils/engagement.ts';
-import { getVideoCaptions } from './src/utils/serverVideoCaptions.ts';
+import { getVideoCaptions, findVideoIdsWithSavedCaptions } from './src/utils/serverVideoCaptions.ts';
 import {
   detectVideoAds,
   detectVideoFrameAds,
@@ -25,6 +25,7 @@ import {
   getCachedVideoAds,
   updateVideoAdsClockOffset,
   updateSingleAd,
+  shiftAllAdsTimestamps,
   deleteSingleAd,
   deleteVideoAdsCache,
 } from './src/utils/serverAdDetector.ts';
@@ -2155,6 +2156,22 @@ const channelHandler = async (req: Request, res: Response) => {
       }
       */
 
+      try {
+        const eternalVideoIds = [
+          ...(liveStreamObj?.video_id ? [liveStreamObj.video_id] : []),
+          ...finishedStreamsList.map((s: any) => s.video_id).filter(Boolean),
+        ];
+        const captionIds = await findVideoIdsWithSavedCaptions(eternalVideoIds);
+        if (liveStreamObj && liveStreamObj.video_id) {
+          liveStreamObj.has_captions = captionIds.has(liveStreamObj.video_id);
+        }
+        for (const stream of finishedStreamsList) {
+          stream.has_captions = captionIds.has(stream.video_id);
+        }
+      } catch {
+        // ignore
+      }
+
       res.json({
         success: true,
         channel,
@@ -2612,6 +2629,14 @@ const channelHandler = async (req: Request, res: Response) => {
         }
         for (const stream of finishedStreams) {
           stream.unique_commentators = ucMap.get(stream.video_id) || 0;
+        }
+
+        const captionIds = await findVideoIdsWithSavedCaptions(allChannelVideoIds);
+        if (live && live.video_id) {
+          live.has_captions = captionIds.has(live.video_id);
+        }
+        for (const stream of finishedStreams) {
+          stream.has_captions = captionIds.has(stream.video_id);
         }
       }
     } catch {
@@ -3999,6 +4024,32 @@ const detectAdsHandler = async (req: Request, res: Response) => {
         res.status(500).json({
           success: false,
           error: err.message || 'Error al actualizar el anuncio.',
+        });
+      }
+      return;
+    }
+
+    if (
+      sourceParams.shift_timestamps_delta !== undefined ||
+      sourceParams.reset_timestamps_offset !== undefined
+    ) {
+      const isReset =
+        sourceParams.reset_timestamps_offset === true ||
+        sourceParams.reset_timestamps_offset === '1' ||
+        sourceParams.reset_timestamps_offset === 'true';
+      const rawDelta = Number(sourceParams.shift_timestamps_delta ?? 0);
+      const safeDelta = Number.isFinite(rawDelta) ? Math.round(rawDelta) : 0;
+      try {
+        const updated = await shiftAllAdsTimestamps(videoId, safeDelta, isReset);
+        res.json({
+          success: true,
+          video_id: videoId,
+          ...updated,
+        });
+      } catch (err: any) {
+        res.status(500).json({
+          success: false,
+          error: err.message || 'Error al ajustar los timestamps.',
         });
       }
       return;

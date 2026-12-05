@@ -9,7 +9,7 @@ import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { isOctober2026OrLater, formatArgentinaDateTime } from '../utils/dateFilter';
-import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2 } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
@@ -530,7 +530,9 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                       const showMeasuredAdsBtn = hasAdsMeasurement || (isAdminMode && hasCachedAdsRecord);
                       const showAnalyzeAdsBtn = isAdminMode && !showMeasuredAdsBtn;
                       const isDownloadingCaptions = captionsMeta?.status === 'downloading';
-                      const hasCachedCaptions = Boolean(captionsMeta && captionsMeta.count > 0);
+                      const hasCachedCaptions = Boolean(
+                        (captionsMeta && captionsMeta.count > 0) || liveStream.has_captions
+                      );
                       return (
                         <>
                           <button
@@ -626,16 +628,24 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs whitespace-nowrap disabled:opacity-60 ${
                                 captionsMeta?.transcriptOpen && isVidOn
                                   ? 'bg-blue-600 text-white border-blue-700 hover:bg-blue-700'
+                                  : hasCachedCaptions
+                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                                   : 'bg-white hover:bg-blue-50 text-gray-800 border-gray-300 hover:border-blue-300'
                               }`}
                               title={
                                 hasCachedCaptions
-                                  ? 'Ver transcripción sincronizada'
+                                  ? 'Captions guardados · Ver transcripción sincronizada'
                                   : 'Generar transcripción de esta emisión'
                               }
                             >
                               {isDownloadingCaptions ? (
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                              ) : hasCachedCaptions ? (
+                                <CheckCircle2
+                                  className={`w-3.5 h-3.5 ${
+                                    captionsMeta?.transcriptOpen && isVidOn ? 'text-white' : 'text-emerald-600'
+                                  }`}
+                                />
                               ) : (
                                 <Subtitles className="w-3.5 h-3.5 text-blue-600" />
                               )}
@@ -646,6 +656,17 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                                   ? 'Transcripción'
                                   : 'Transcribir'}
                               </span>
+                              {!isDownloadingCaptions && hasCachedCaptions && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-none ${
+                                    captionsMeta?.transcriptOpen && isVidOn
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-emerald-600 text-white'
+                                  }`}
+                                >
+                                  Captions ✓
+                                </span>
+                              )}
                             </button>
                           )}
                         </>
@@ -839,7 +860,9 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
               pastHasAdsMeasurement || (isAdminMode && pastHasCachedAdsRecord);
             const pastShowAnalyzeAdsBtn = isAdminMode && !pastShowMeasuredAdsBtn;
             const pastIsDownloadingCaptions = pastCaptionsMeta?.status === 'downloading';
-            const pastHasCachedCaptions = Boolean(pastCaptionsMeta && pastCaptionsMeta.count > 0);
+            const pastHasCachedCaptions = Boolean(
+              (pastCaptionsMeta && pastCaptionsMeta.count > 0) || pastStream.has_captions
+            );
 
             return (
               <div
@@ -983,16 +1006,26 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs whitespace-nowrap disabled:opacity-60 ${
                                   pastCaptionsMeta?.transcriptOpen && isPastVidOn
                                     ? 'bg-blue-600 text-white border-blue-700 hover:bg-blue-700'
+                                    : pastHasCachedCaptions
+                                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                                     : 'bg-white hover:bg-blue-50 text-gray-800 border-gray-300 hover:border-blue-300'
                                 }`}
                                 title={
                                   pastHasCachedCaptions
-                                    ? 'Ver transcripción sincronizada'
+                                    ? 'Captions guardados · Ver transcripción sincronizada'
                                     : 'Generar transcripción de esta emisión'
                                 }
                               >
                                 {pastIsDownloadingCaptions ? (
                                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                ) : pastHasCachedCaptions ? (
+                                  <CheckCircle2
+                                    className={`w-3.5 h-3.5 ${
+                                      pastCaptionsMeta?.transcriptOpen && isPastVidOn
+                                        ? 'text-white'
+                                        : 'text-emerald-600'
+                                    }`}
+                                  />
                                 ) : (
                                   <Subtitles className="w-3.5 h-3.5 text-blue-600" />
                                 )}
@@ -1003,6 +1036,17 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                                     ? 'Transcripción'
                                     : 'Transcribir'}
                                 </span>
+                                {!pastIsDownloadingCaptions && pastHasCachedCaptions && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-none ${
+                                      pastCaptionsMeta?.transcriptOpen && isPastVidOn
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-emerald-600 text-white'
+                                    }`}
+                                  >
+                                    Captions ✓
+                                  </span>
+                                )}
                               </button>
                             )}
                           </>

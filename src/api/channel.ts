@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool, executeQuery, getCachedResponse, setCachedResponse } from '../utils/serverDb.ts';
 import { isStreamTitleBlocked, getBlockedTitleSqlClause } from '../config/streamFilters.ts';
+import { findVideoIdsWithSavedCaptions } from '../utils/serverVideoCaptions.ts';
 
 const OCT_2026_CUTOFF = '2026-10-31 23:59:59';
 
@@ -1049,6 +1050,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       */
 
+      try {
+        const eternalVideoIds = [
+          ...(liveStreamObj?.video_id ? [liveStreamObj.video_id] : []),
+          ...finishedStreamsList.map((s: any) => s.video_id).filter(Boolean),
+        ];
+        const captionIds = await findVideoIdsWithSavedCaptions(eternalVideoIds);
+        if (liveStreamObj && liveStreamObj.video_id) {
+          liveStreamObj.has_captions = captionIds.has(liveStreamObj.video_id);
+        }
+        for (const stream of finishedStreamsList) {
+          stream.has_captions = captionIds.has(stream.video_id);
+        }
+      } catch {
+        // ignore
+      }
+
       const eternalPayload = {
         success: true,
         channel,
@@ -1496,6 +1513,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!channel.avg_unique_commentators && allChannelVideoIds.length > 0) {
           const totalUc = allChannelVideoIds.reduce((acc, vid) => acc + (ucMap.get(vid) || 0), 0);
           channel.avg_unique_commentators = Math.round(totalUc / allChannelVideoIds.length);
+        }
+
+        const captionIds = await findVideoIdsWithSavedCaptions(allChannelVideoIds);
+        if (live && live.video_id) {
+          live.has_captions = captionIds.has(live.video_id);
+        }
+        for (const stream of finishedStreams) {
+          stream.has_captions = captionIds.has(stream.video_id);
         }
       }
     } catch {

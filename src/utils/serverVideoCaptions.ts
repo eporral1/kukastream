@@ -306,8 +306,8 @@ async function pollSupadataTranscriptJob(
 }
 
 /**
- * Fetches YouTube captions via Supadata universal `/v1/transcript` with `mode=auto`
- * (tries native YouTube captions first, falls back to AI speech-to-text + async job polling).
+ * Fetches YouTube captions via Supadata universal `/v1/transcript` with `mode=native`
+ * (only fetches existing YouTube captions; avoids per-minute AI transcription costs).
  * Accepts either `SUPADATA_API_KEY` or `SUPADATA_KEY`.
  */
 async function tryFetchSupadataYouTubeCaptions(videoId: string): Promise<VideoCaptionCue[]> {
@@ -316,8 +316,8 @@ async function tryFetchSupadataYouTubeCaptions(videoId: string): Promise<VideoCa
 
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
   const attempts = [
-    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&lang=es&mode=auto`,
-    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&mode=auto`,
+    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&lang=es&mode=native`,
+    `https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(watchUrl)}&mode=native`,
   ];
 
   for (let i = 0; i < attempts.length; i++) {
@@ -583,7 +583,7 @@ export async function getVideoCaptions(options: {
   }
 
   const fetchPromise = (async (): Promise<VideoCaptionsResult> => {
-    // 3. Try Supadata universal `/v1/transcript` (`mode=auto`) if SUPADATA_API_KEY / SUPADATA_KEY is configured
+    // 3. Try Supadata universal `/v1/transcript` (`mode=native`) if SUPADATA_API_KEY / SUPADATA_KEY is configured
     const supadataCues = await tryFetchSupadataYouTubeCaptions(video_id);
     if (supadataCues.length > 0) {
       await saveNativeYouTubeCuesToDb(video_id, supadataCues);
@@ -636,3 +636,57 @@ export async function getVideoCaptions(options: {
     inFlightNativeFetches.delete(video_id);
   }
 }
+
+/**
+ * Batch-checks which video_ids already have saved captions in PostgreSQL
+ * (`public.video_captions_cache` or `public.live.captions`).
+ */
+export async function findVideoIdsWithSavedCaptions(videoIds: string[]): Promise<Set<string>> {
+  const result = new Set<string>();
+  const cleanIds = Array.from(new Set(videoIds.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return result;
+
+  const p = getPool();
+  if (!p) return result;
+
+  try {
+    const cacheRes: any = await executeQuery(
+      `SELECT DISTINCT video_id
+       FROM public.video_captions_cache
+       WHERE video_id = ANY($1)
+         AND window_start = $2
+         AND source = $3
+         AND cues_json IS NOT NULL
+         AND cues_json <> ''
+         AND cues_json <> '[]'`,
+      [cleanIds, YT_FULL_WINDOW_KEY, CACHE_SOURCE_YT]
+    );
+    for (const row of cacheRes.rows || []) {
+      if (row.video_id) result.add(String(row.video_id));
+    }
+  } catch {
+    // ignore if table does not exist yet
+  }
+
+  const remaining = cleanIds.filter((id) => !result.has(id));
+  if (remaining.length > 0) {
+    try {
+      const liveRes: any = await executeQuery(
+        `SELECT DISTINCT video_id
+         FROM public.live
+         WHERE video_id = ANY($1)
+           AND captions IS NOT NULL
+           AND captions <> ''`,
+        [remaining]
+      );
+      for (const row of liveRes.rows || []) {
+        if (row.video_id) result.add(String(row.video_id));
+      }
+    } catch {
+      // ignore if captions column does not exist
+    }
+  }
+
+  return result;
+}
+

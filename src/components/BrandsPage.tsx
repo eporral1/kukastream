@@ -202,7 +202,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBrand, setSelectedBrand] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<BrandsSortOption>('viewers');
+  const [sortBy, setSortBy] = useState<BrandsSortOption>('ads');
 
   // Precalculated emission measurements pool from JSON for rotating Hero preview
   const heroSamplesPool = useMemo<PrecalculatedHeroSample[]>(() => {
@@ -840,7 +840,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                   ? '—'
                   : formatNumber(summary.avg_viewers_across_streams)}
               </div>
-              <div className="text-xs text-slate-500 mt-1">Espectadores por emisión medida</div>
+              <div className="text-xs text-slate-500 mt-1">Prom. espectadores por mención</div>
             </div>
           </div>
         </div>
@@ -995,8 +995,8 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
             onChange={(e) => setSortBy(e.target.value as BrandsSortOption)}
             className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 shadow-2xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none cursor-pointer shrink-0"
           >
-            <option value="viewers">Mayor audiencia promedio</option>
             <option value="ads">Más anuncios medidos</option>
+            <option value="viewers">Mayor audiencia promedio</option>
             <option value="recent">Más recientes</option>
           </select>
         </div>
@@ -1163,8 +1163,8 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                         <div className="font-extrabold text-2xl text-blue-600 tabular-nums">
                           {formatNumber(stream.avg_viewers)}
                         </div>
-                        <div className="text-[10px] text-gray-500 uppercase font-medium">
-                          Promedio
+                        <div className="text-[10px] text-gray-500 uppercase font-medium whitespace-nowrap">
+                          Prom. por mención
                         </div>
                       </div>
 
@@ -1236,7 +1236,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                     <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-gray-100 items-end">
                       <div>
                         <div className="text-[10px] text-gray-400 font-semibold uppercase">
-                          Espectadores promedio
+                          Prom. por mención
                         </div>
                         <div className="text-lg font-extrabold text-blue-600 tabular-nums">
                           {formatNumber(stream.avg_viewers)}

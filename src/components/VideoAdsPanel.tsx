@@ -104,6 +104,7 @@ export interface VideoAdsAnalysis {
   model?: string;
   cached?: boolean;
   clock_offset_sec?: number;
+  timestamp_offset_sec?: number;
   analyzed_at: string;
 }
 
@@ -137,6 +138,10 @@ interface VideoAdsPanelProps {
   scrollableStandalone?: boolean;
   onAdjustAdTimestamp?: (adId: string, deltaSec: number) => void;
   onAdjustAdClockOffset?: (adId: string, deltaSec: number | null) => void;
+  globalClockOffsetSec?: number;
+  onAdjustGlobalClockOffset?: (deltaSec: number | null) => void;
+  globalTimestampOffsetSec?: number;
+  onAdjustGlobalTimestampOffset?: (deltaSec: number | null) => void;
   onRenameAdBrand?: (adId: string, newBrand: string) => void;
   onDeleteSingleAd?: (adId: string) => void;
   onDeleteAds?: () => void;
@@ -228,6 +233,10 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   scrollableStandalone = false,
   onAdjustAdTimestamp,
   onAdjustAdClockOffset,
+  globalClockOffsetSec,
+  onAdjustGlobalClockOffset,
+  globalTimestampOffsetSec,
+  onAdjustGlobalTimestampOffset,
   onRenameAdBrand,
   onDeleteSingleAd,
   onDeleteAds,
@@ -732,6 +741,193 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* General Clock & Timestamp Offset Adjustment Bars (only visible when admin token is active) */}
+      {(onAdjustGlobalClockOffset || onAdjustGlobalTimestampOffset) && (() => {
+        const effectiveGlobalOffset = Math.round(
+          Number(globalClockOffsetSec ?? analysis?.clock_offset_sec ?? 0) || 0
+        );
+        const effectiveTimestampOffset = Math.round(
+          Number(globalTimestampOffsetSec ?? analysis?.timestamp_offset_sec ?? 0) || 0
+        );
+        return (
+          <div
+            className={`px-3.5 py-2 flex flex-col gap-2 text-xs shrink-0 ${
+              isDark
+                ? 'bg-gray-900/50 border-b border-white/10 text-gray-200'
+                : isScrollableLight
+                ? 'mt-3 px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-gray-800'
+                : 'px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-gray-800'
+            }`}
+          >
+            {onAdjustGlobalClockOffset && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Clock className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
+                    <span>Offset general de horario:</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+                      effectiveGlobalOffset !== 0
+                        ? isDark
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                          : 'bg-blue-50 text-blue-700 border-blue-200'
+                        : isDark
+                        ? 'bg-gray-800 text-gray-300 border-gray-700'
+                        : 'bg-white text-gray-700 border-gray-300'
+                    }`}
+                    title="Desfase global aplicado a la hora real y audiencia de todos los PNTs"
+                  >
+                    {formatSignedOffset(effectiveGlobalOffset)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div
+                    className={`inline-flex items-center rounded border overflow-hidden font-mono text-[11px] font-semibold ${
+                      isDark ? 'bg-black/50 border-white/15' : 'bg-white border-gray-300'
+                    }`}
+                    title="Ajustar el horario real y audiencia general de toda la emisión"
+                  >
+                    {[
+                      { delta: -3600, label: '-1h', title: 'Restar 1 hora al horario general' },
+                      { delta: -60, label: '-1m', title: 'Restar 1 minuto al horario general' },
+                      { delta: -10, label: '-10s', title: 'Restar 10 segundos al horario general' },
+                      { delta: 10, label: '+10s', title: 'Sumar 10 segundos al horario general' },
+                      { delta: 60, label: '+1m', title: 'Sumar 1 minuto al horario general' },
+                      { delta: 3600, label: '+1h', title: 'Sumar 1 hora al horario general' },
+                    ].map((btn, idx) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        onClick={() => onAdjustGlobalClockOffset(btn.delta)}
+                        className={`px-2 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                          idx > 0
+                            ? isDark
+                              ? 'border-l border-white/10'
+                              : 'border-l border-gray-200'
+                            : ''
+                        } ${
+                          isDark
+                            ? 'text-gray-300 hover:text-white hover:bg-white/10'
+                            : 'text-gray-800 hover:bg-gray-100'
+                        }`}
+                        title={btn.title}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {effectiveGlobalOffset !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onAdjustGlobalClockOffset(null)}
+                      className={`font-mono text-[11px] font-semibold px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                        isDark
+                          ? 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                          : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
+                      }`}
+                      title="Restablecer offset general de horario a 0s"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {onAdjustGlobalTimestampOffset && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 ${
+                  onAdjustGlobalClockOffset
+                    ? isDark
+                      ? 'pt-2 border-t border-white/10'
+                      : 'pt-2 border-t border-gray-200'
+                    : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Play className={`w-3.5 h-3.5 fill-current ${isDark ? 'text-red-400' : 'text-red-600'}`} />
+                    <span>Offset general de timestamps:</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+                      effectiveTimestampOffset !== 0
+                        ? isDark
+                          ? 'bg-red-500/20 text-red-200 border-red-400/40'
+                          : 'bg-red-50 text-red-700 border-red-200'
+                        : isDark
+                        ? 'bg-gray-800 text-gray-300 border-gray-700'
+                        : 'bg-white text-gray-700 border-gray-300'
+                    }`}
+                    title="Desfase acumulado aplicado al timestamp de reproducción de todos los PNTs"
+                  >
+                    {formatSignedOffset(effectiveTimestampOffset)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div
+                    className={`inline-flex items-center rounded border overflow-hidden font-mono text-[11px] font-semibold ${
+                      isDark ? 'bg-black/50 border-white/15' : 'bg-white border-gray-300'
+                    }`}
+                    title="Desplazar el timestamp del video (reproducción) de todos los PNTs a la vez"
+                  >
+                    {[
+                      { delta: -3600, label: '-1h', title: 'Retroceder todos los timestamps 1 hora' },
+                      { delta: -60, label: '-1m', title: 'Retroceder todos los timestamps 1 minuto' },
+                      { delta: -10, label: '-10s', title: 'Retroceder todos los timestamps 10 segundos' },
+                      { delta: -1, label: '-1s', title: 'Retroceder todos los timestamps 1 segundo' },
+                      { delta: 1, label: '+1s', title: 'Adelantar todos los timestamps 1 segundo' },
+                      { delta: 10, label: '+10s', title: 'Adelantar todos los timestamps 10 segundos' },
+                      { delta: 60, label: '+1m', title: 'Adelantar todos los timestamps 1 minuto' },
+                      { delta: 3600, label: '+1h', title: 'Adelantar todos los timestamps 1 hora' },
+                    ].map((btn, idx) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        onClick={() => onAdjustGlobalTimestampOffset(btn.delta)}
+                        className={`px-1.5 sm:px-2 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                          idx > 0
+                            ? isDark
+                              ? 'border-l border-white/10'
+                              : 'border-l border-gray-200'
+                            : ''
+                        } ${
+                          isDark
+                            ? 'text-gray-300 hover:text-white hover:bg-white/10'
+                            : 'text-gray-800 hover:bg-gray-100'
+                        }`}
+                        title={btn.title}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {effectiveTimestampOffset !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onAdjustGlobalTimestampOffset(null)}
+                      className={`font-mono text-[11px] font-semibold px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                        isDark
+                          ? 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                          : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
+                      }`}
+                      title="Restablecer offset general de timestamps a 0s"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Non-destructive Frame Analysis Progress or Completion Notice */}
       {frameAnalyzing && (
