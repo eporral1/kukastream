@@ -24,6 +24,14 @@
       "destination": "/api/index?__endpoint=:endpoint"
     },
     {
+      "source": "/",
+      "destination": "/api/index?__endpoint=status&type=seo&route=/"
+    },
+    {
+      "source": "/index.html",
+      "destination": "/api/index?__endpoint=status&type=seo&route=/"
+    },
+    {
       "source": "/channels",
       "destination": "/api/index?__endpoint=status&type=seo&route=channels"
     },

@@ -8,18 +8,20 @@ import { HeatmapTable } from './HeatmapTable';
 import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
-import { isOctober2026OrLater, formatArgentinaDateTime } from '../utils/dateFilter';
-import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2 } from 'lucide-react';
+import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds } from '../utils/dateFilter';
+import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2, BarChart3, LineChart, Clock } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
 import { buildChannelFixedDescription } from '../utils/channelSeo';
+import { buildBrandStreamKey } from '../utils/brandStreamKey';
 
 interface ChannelDetailPageProps {
   channel: Channel;
   liveStream?: Stream;
   onBack: () => void;
+  onNavigateBrandStream?: (streamKey: string) => void;
 }
 
 // Reordena cronológicamente los puntos de transmisión que cruzan la medianoche (ej. 21:00 -> 23:45 -> 00:00 -> 04:30)
@@ -69,6 +71,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   channel: initialChannel,
   liveStream: initialLiveStream,
   onBack,
+  onNavigateBrandStream,
 }) => {
   const [channel, setChannel] = useState<Channel>(initialChannel);
   const [liveStream, setLiveStream] = useState<Stream | undefined>(
@@ -82,7 +85,10 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const [selectedStreamForComments, setSelectedStreamForComments] = useState<Stream | null>(null);
   const [openVideoMap, setOpenVideoMap] = useState<Record<string, boolean>>({});
   const [openAdsMap, setOpenAdsMap] = useState<Record<string, boolean>>({});
-  const [adsStateMap, setAdsStateMap] = useState<Record<string, { count: number | null; loading: boolean; frameAnalyzing?: boolean }>>({});
+  const [openChartMap, setOpenChartMap] = useState<Record<string, boolean>>({});
+  const [adsStateMap, setAdsStateMap] = useState<
+    Record<string, { count: number | null; loading: boolean; frameAnalyzing?: boolean; cacheChecked?: boolean }>
+  >({});
   const [captionsStateMap, setCaptionsStateMap] = useState<
     Record<string, { status: string; count: number; progress: number; transcriptOpen: boolean }>
   >({});
@@ -113,6 +119,10 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
     setOpenAdsMap((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  const toggleStreamChart = React.useCallback((key: string) => {
+    setOpenChartMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
   const closeStreamAds = React.useCallback((key: string) => {
     setOpenAdsMap((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
   }, []);
@@ -131,14 +141,18 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   }, []);
 
   const updateStreamAdsState = React.useCallback(
-    (key: string, info: { count: number | null; loading: boolean; frameAnalyzing?: boolean }) => {
+    (
+      key: string,
+      info: { count: number | null; loading: boolean; frameAnalyzing?: boolean; cacheChecked?: boolean }
+    ) => {
       setAdsStateMap((prev) => {
         const cur = prev[key];
         if (
           cur &&
           cur.count === info.count &&
           cur.loading === info.loading &&
-          cur.frameAnalyzing === info.frameAnalyzing
+          cur.frameAnalyzing === info.frameAnalyzing &&
+          cur.cacheChecked === info.cacheChecked
         ) {
           return prev;
         }
@@ -494,6 +508,25 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     </span>
                     <span>•</span>
                     <span>Iniciado: {formatArgentinaDateTime(liveStream.start_date) || 'Hoy'}</span>
+                    {isAdminMode && (liveStream.start_date || liveStream.video_start_date || liveStream.scrape_date) && (
+                      <span
+                        className="inline-flex items-center gap-1 font-mono text-xs bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
+                        title={
+                          liveStream.video_start_date && liveStream.video_start_date !== liveStream.start_date
+                            ? `start_date: ${liveStream.start_date || '-'} | video_start_date: ${liveStream.video_start_date}`
+                            : `start_date: ${liveStream.start_date || liveStream.scrape_date || '-'}`
+                        }
+                      >
+                        <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                        <span>
+                          Start time:{' '}
+                          {formatArgentinaDateTimeWithSeconds(liveStream.start_date || liveStream.scrape_date)}
+                          {liveStream.video_start_date && liveStream.video_start_date !== liveStream.start_date
+                            ? ` · Video: ${formatArgentinaDateTimeWithSeconds(liveStream.video_start_date)}`
+                            : ''}
+                        </span>
+                      </span>
+                    )}
                     {liveStream.superchats && liveStream.superchats.length > 0 && (
                       <>
                         <span>•</span>
@@ -519,16 +552,60 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                       <span>Mensajes & Superchats</span>
                     </button>
 
+                    {isAdminMode && (() => {
+                      const liveChartKey = `live_${liveStream.video_id || 'current'}`;
+                      const isLiveChartVisible = Boolean(openChartMap[liveChartKey]);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => toggleStreamChart(liveChartKey)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                            isLiveChartVisible
+                              ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                              : 'bg-white hover:bg-gray-50 text-gray-800 border-gray-300'
+                          }`}
+                          title={isLiveChartVisible ? 'Ocultar chart de la emisión' : 'Mostrar chart de la emisión'}
+                        >
+                          <LineChart
+                            className={`w-3.5 h-3.5 ${
+                              isLiveChartVisible ? 'text-white' : 'text-emerald-600'
+                            }`}
+                          />
+                          <span>{isLiveChartVisible ? 'Ocultar chart' : 'Mostrar chart'}</span>
+                        </button>
+                      );
+                    })()}
+
                     {liveStream.video_id && (() => {
                       const liveKey = `live_${liveStream.video_id}`;
                       const isVidOn = Boolean(openVideoMap[liveKey]);
                       const isAdsOn = Boolean(openAdsMap[liveKey]);
                       const adsMeta = adsStateMap[liveKey];
                       const captionsMeta = captionsStateMap[liveKey];
-                      const hasAdsMeasurement = Boolean(adsMeta && adsMeta.count !== null && adsMeta.count > 0);
-                      const hasCachedAdsRecord = Boolean(adsMeta && adsMeta.count !== null);
+                      const effectiveLiveAdsCount =
+                        adsMeta && (adsMeta.cacheChecked || adsMeta.count !== null)
+                          ? adsMeta.count
+                          : liveStream.brands_ads_count ?? null;
+                      const hasAdsMeasurement = Boolean(
+                        effectiveLiveAdsCount !== null && effectiveLiveAdsCount > 0
+                      );
+                      const hasCachedAdsRecord = effectiveLiveAdsCount !== null;
                       const showMeasuredAdsBtn = hasAdsMeasurement || (isAdminMode && hasCachedAdsRecord);
                       const showAnalyzeAdsBtn = isAdminMode && !showMeasuredAdsBtn;
+                      const liveBrandStreamKey =
+                        liveStream.brand_stream_key ||
+                        buildBrandStreamKey(
+                          liveStream.video_id,
+                          channel.type === 'eternal' || liveStream.type === 'eternal',
+                          liveStream.video_title
+                        );
+                      const liveBrandTokenQs =
+                        isAdminMode && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('token')
+                          ? `?token=${encodeURIComponent(new URLSearchParams(window.location.search).get('token') || '')}`
+                          : '';
+                      const liveBrandHref = liveBrandStreamKey
+                        ? `/brands/${encodeURIComponent(liveBrandStreamKey)}${liveBrandTokenQs}`
+                        : '';
                       const isDownloadingCaptions = captionsMeta?.status === 'downloading';
                       const hasCachedCaptions = Boolean(
                         (captionsMeta && captionsMeta.count > 0) || liveStream.has_captions
@@ -568,9 +645,30 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                               <span>
                                 {adsMeta?.loading
                                   ? 'Analizando anuncios...'
-                                  : `Anuncios (${adsMeta?.count ?? 0})`}
+                                  : `Anuncios (${effectiveLiveAdsCount ?? 0})`}
                               </span>
                             </button>
+                          )}
+
+                          {showMeasuredAdsBtn && liveBrandStreamKey && (
+                            <a
+                              href={liveBrandHref}
+                              onClick={(e) => {
+                                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                                e.preventDefault();
+                                if (onNavigateBrandStream) {
+                                  onNavigateBrandStream(liveBrandStreamKey);
+                                } else {
+                                  window.history.pushState({}, '', liveBrandHref);
+                                  window.dispatchEvent(new PopStateEvent('popstate'));
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                              title="Ir a la medición completa de esta emisión en Brands"
+                            >
+                              <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
+                              <span>Ver en Brands</span>
+                            </a>
                           )}
 
                           {showAnalyzeAdsBtn && (
@@ -756,35 +854,37 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
             })()}
 
             {/* Live Minute-by-Minute Timeline Chart (id="chart-{{ $live->video_id }}") */}
-            <div className="pt-2">
-              <div className="flex items-center justify-between mb-2">
-                <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>
-                    {channel.type === 'eternal'
-                      ? 'Línea de tiempo de la transmisión (Este canal utiliza el mismo video para todo el día)'
-                      : 'Línea de tiempo de la transmisión (minuto a minuto)'}
-                  </span>
+            {(!isAdminMode || Boolean(openChartMap[`live_${liveStream.video_id || 'current'}`])) && (
+              <div className="pt-2">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>
+                      {channel.type === 'eternal'
+                        ? 'Línea de tiempo de la transmisión (Este canal utiliza el mismo video para todo el día)'
+                        : 'Línea de tiempo de la transmisión (minuto a minuto)'}
+                    </span>
+                  </div>
+                  {/*<div className="text-xs text-gray-400 font-mono">
+                    canvas id: chart-{liveStream.video_id}
+                  </div>*/}
                 </div>
-                {/*<div className="text-xs text-gray-400 font-mono">
-                  canvas id: chart-{liveStream.video_id}
-                </div>*/}
-              </div>
 
-              {activeLiveChartPoints.length > 0 ? (
-                <StreamLineChart
-                  labels={activeLiveChartPoints.map((d) => d.scrape_date)}
-                  viewers={activeLiveChartPoints.map((d) => d.concurrent_viewers)}
-                  likes={activeLiveChartPoints.map((d) => d.likes)}
-                  comments={activeLiveChartPoints.map((d) => d.comments_count)}
-                  height={320}
-                />
-              ) : (
-                <div className="p-8 text-center bg-gray-50 rounded-xl border border-gray-200 text-gray-500 text-xs">
-                  Generando puntos de escaneo para esta transmisión en curso...
-                </div>
-              )}
-            </div>
+                {activeLiveChartPoints.length > 0 ? (
+                  <StreamLineChart
+                    labels={activeLiveChartPoints.map((d) => d.scrape_date)}
+                    viewers={activeLiveChartPoints.map((d) => d.concurrent_viewers)}
+                    likes={activeLiveChartPoints.map((d) => d.likes)}
+                    comments={activeLiveChartPoints.map((d) => d.comments_count)}
+                    height={320}
+                  />
+                ) : (
+                  <div className="p-8 text-center bg-gray-50 rounded-xl border border-gray-200 text-gray-500 text-xs">
+                    Generando puntos de escaneo para esta transmisión en curso...
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -850,15 +950,36 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
             const pastKey = `${pastStream.video_id}_${pastStream.start_date || pastStream.scrape_date || index}`;
             const isPastVidOn = Boolean(openVideoMap[pastKey]);
             const isPastAdsOn = Boolean(openAdsMap[pastKey]);
+            const isPastChartVisible = !isAdminMode || Boolean(openChartMap[pastKey]);
             const pastAdsMeta = adsStateMap[pastKey];
             const pastCaptionsMeta = captionsStateMap[pastKey];
+            const effectivePastAdsCount =
+              pastAdsMeta && (pastAdsMeta.cacheChecked || pastAdsMeta.count !== null)
+                ? pastAdsMeta.count
+                : pastStream.brands_ads_count ?? null;
             const pastHasAdsMeasurement = Boolean(
-              pastAdsMeta && pastAdsMeta.count !== null && pastAdsMeta.count > 0
+              effectivePastAdsCount !== null && effectivePastAdsCount > 0
             );
-            const pastHasCachedAdsRecord = Boolean(pastAdsMeta && pastAdsMeta.count !== null);
+            const pastHasCachedAdsRecord = effectivePastAdsCount !== null;
             const pastShowMeasuredAdsBtn =
               pastHasAdsMeasurement || (isAdminMode && pastHasCachedAdsRecord);
             const pastShowAnalyzeAdsBtn = isAdminMode && !pastShowMeasuredAdsBtn;
+            const pastBrandStreamKey =
+              pastStream.brand_stream_key ||
+              (pastStream.video_id
+                ? buildBrandStreamKey(
+                    pastStream.video_id,
+                    channel.type === 'eternal' || pastStream.type === 'eternal',
+                    pastStream.video_title
+                  )
+                : '');
+            const pastBrandTokenQs =
+              isAdminMode && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('token')
+                ? `?token=${encodeURIComponent(new URLSearchParams(window.location.search).get('token') || '')}`
+                : '';
+            const pastBrandHref = pastBrandStreamKey
+              ? `/brands/${encodeURIComponent(pastBrandStreamKey)}${pastBrandTokenQs}`
+              : '';
             const pastIsDownloadingCaptions = pastCaptionsMeta?.status === 'downloading';
             const pastHasCachedCaptions = Boolean(
               (pastCaptionsMeta && pastCaptionsMeta.count > 0) || pastStream.has_captions
@@ -886,6 +1007,25 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                           Fecha de emisión:{' '}
                           {formatArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)}
                         </span>
+                        {isAdminMode && (pastStream.start_date || pastStream.video_start_date || pastStream.scrape_date) && (
+                          <span
+                            className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
+                            title={
+                              pastStream.video_start_date && pastStream.video_start_date !== pastStream.start_date
+                                ? `start_date: ${pastStream.start_date || '-'} | video_start_date: ${pastStream.video_start_date}`
+                                : `start_date: ${pastStream.start_date || pastStream.scrape_date || '-'}`
+                            }
+                          >
+                            <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                            <span>
+                              Start time:{' '}
+                              {formatArgentinaDateTimeWithSeconds(pastStream.start_date || pastStream.scrape_date)}
+                              {pastStream.video_start_date && pastStream.video_start_date !== pastStream.start_date
+                                ? ` · Video: ${formatArgentinaDateTimeWithSeconds(pastStream.video_start_date)}`
+                                : ''}
+                            </span>
+                          </span>
+                        )}
                         {pastStream.superchats && pastStream.superchats.length > 0 && (
                           <>
                             <span>•</span>
@@ -910,6 +1050,26 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                           <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Mensajes & Superchats</span>
                         </button>
+
+                        {isAdminMode && chartLabels.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleStreamChart(pastKey)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                              isPastChartVisible
+                                ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                                : 'bg-white hover:bg-gray-50 text-gray-800 border-gray-300'
+                            }`}
+                            title={isPastChartVisible ? 'Ocultar chart de la emisión' : 'Mostrar chart de la emisión'}
+                          >
+                            <LineChart
+                              className={`w-3.5 h-3.5 ${
+                                isPastChartVisible ? 'text-white' : 'text-emerald-600'
+                              }`}
+                            />
+                            <span>{isPastChartVisible ? 'Ocultar chart' : 'Mostrar chart'}</span>
+                          </button>
+                        )}
 
                         {pastStream.video_id && (
                           <>
@@ -946,9 +1106,30 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                                 <span>
                                   {pastAdsMeta?.loading
                                     ? 'Analizando anuncios...'
-                                    : `Anuncios (${pastAdsMeta?.count ?? 0})`}
+                                    : `Anuncios (${effectivePastAdsCount ?? 0})`}
                                 </span>
                               </button>
+                            )}
+
+                            {pastShowMeasuredAdsBtn && pastBrandStreamKey && (
+                              <a
+                                href={pastBrandHref}
+                                onClick={(e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                                  e.preventDefault();
+                                  if (onNavigateBrandStream) {
+                                    onNavigateBrandStream(pastBrandStreamKey);
+                                  } else {
+                                    window.history.pushState({}, '', pastBrandHref);
+                                    window.dispatchEvent(new PopStateEvent('popstate'));
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-300 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                                title="Ir a la medición completa de esta emisión en Brands"
+                              >
+                                <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
+                                <span>Ver en Brands</span>
+                              </a>
                             )}
 
                             {pastShowAnalyzeAdsBtn && (
@@ -1146,7 +1327,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                 )}
 
                 {/* Stream Chart */}
-                {chartLabels.length > 0 && (
+                {chartLabels.length > 0 && isPastChartVisible && (
                   <div>
                     <div className="text-xs font-semibold text-gray-400 mb-2">
                       Línea de tiempo de la transmisión

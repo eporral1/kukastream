@@ -148,10 +148,22 @@ export function updateSeoMeta({
   }
 
   if (typeof window !== 'undefined' && window.location?.origin) {
-    const cleanPath = (canonicalPath || window.location.pathname || '/').split('?')[0];
-    const canonicalUrl = `${window.location.origin}${cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`}`;
+    const rawClean = (canonicalPath || window.location.pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+    const resolvedPath =
+      rawClean === '/brands' || rawClean === '/index.html' || rawClean === '/home' ? '/' : rawClean;
 
     let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    let baseOrigin = window.location.origin;
+    if (canonicalLink?.getAttribute('data-canonical-origin') === 'locked' && canonicalLink.href) {
+      try {
+        baseOrigin = new URL(canonicalLink.href).origin;
+      } catch {
+        // Fallback to window.location.origin
+      }
+    }
+
+    const canonicalUrl = `${baseOrigin}${resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`}`;
+
     if (!canonicalLink) {
       canonicalLink = document.createElement('link');
       canonicalLink.setAttribute('rel', 'canonical');
@@ -175,9 +187,14 @@ export function updateSeoMeta({
 export function trackPageView(pathname: string, channelName?: string, channelDescription?: string): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  const cleanPath = (pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  const canonicalPath =
+    cleanPath === '/brands' || cleanPath === '/index.html' || cleanPath === '/home' ? '/' : cleanPath;
+
   const { title, section } = getSectionTitle(pathname, channelName);
   updateSeoMeta({
     title,
+    canonicalPath,
     ...(channelDescription !== undefined ? { description: channelDescription } : {}),
   });
 

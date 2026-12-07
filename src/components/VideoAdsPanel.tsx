@@ -100,7 +100,7 @@ export interface VideoAdsAnalysis {
   total_ad_seconds: number;
   caption_cues_analyzed: number;
   ads: DetectedAdItem[];
-  engine: 'gemini' | 'heuristic';
+  engine: 'openai' | 'gemini' | 'heuristic';
   model?: string;
   cached?: boolean;
   clock_offset_sec?: number;
@@ -762,13 +762,13 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           >
             {onAdjustGlobalClockOffset && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
-                    <Clock className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap">
+                    <Clock className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
                     <span>Offset general de horario:</span>
                   </span>
                   <span
-                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums min-w-[52px] text-center ${
                       effectiveGlobalOffset !== 0
                         ? isDark
                           ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
@@ -783,7 +783,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <div
                     className={`inline-flex items-center rounded border overflow-hidden font-mono text-[11px] font-semibold ${
                       isDark ? 'bg-black/50 border-white/15' : 'bg-white border-gray-300'
@@ -820,20 +820,23 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                     ))}
                   </div>
 
-                  {effectiveGlobalOffset !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onAdjustGlobalClockOffset(null)}
-                      className={`font-mono text-[11px] font-semibold px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                        isDark
-                          ? 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
-                          : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
-                      }`}
-                      title="Restablecer offset general de horario a 0s"
-                    >
-                      Reset
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={effectiveGlobalOffset === 0}
+                    onClick={() => onAdjustGlobalClockOffset(null)}
+                    className={`font-mono text-[11px] font-semibold w-[54px] text-center py-1 rounded border transition-colors whitespace-nowrap shrink-0 ${
+                      effectiveGlobalOffset === 0
+                        ? isDark
+                          ? 'bg-gray-900 text-gray-600 border-gray-800 cursor-default'
+                          : 'bg-gray-100 text-gray-400 border-gray-200 cursor-default'
+                        : isDark
+                        ? 'bg-gray-800 hover:bg-gray-700 text-gray-200 border-gray-700 cursor-pointer'
+                        : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300 cursor-pointer'
+                    }`}
+                    title="Restablecer offset general de horario a 0s"
+                  >
+                    Reset
+                  </button>
                 </div>
               </div>
             )}
@@ -848,13 +851,13 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                     : ''
                 }`}
               >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
-                    <Play className={`w-3.5 h-3.5 fill-current ${isDark ? 'text-red-400' : 'text-red-600'}`} />
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap">
+                    <Play className={`w-3.5 h-3.5 fill-current shrink-0 ${isDark ? 'text-red-400' : 'text-red-600'}`} />
                     <span>Offset general de timestamps:</span>
                   </span>
                   <span
-                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border tabular-nums min-w-[52px] text-center ${
                       effectiveTimestampOffset !== 0
                         ? isDark
                           ? 'bg-red-500/20 text-red-200 border-red-400/40'
@@ -869,7 +872,7 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <div
                     className={`inline-flex items-center rounded border overflow-hidden font-mono text-[11px] font-semibold ${
                       isDark ? 'bg-black/50 border-white/15' : 'bg-white border-gray-300'
@@ -908,20 +911,23 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
                     ))}
                   </div>
 
-                  {effectiveTimestampOffset !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onAdjustGlobalTimestampOffset(null)}
-                      className={`font-mono text-[11px] font-semibold px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                        isDark
-                          ? 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
-                          : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300'
-                      }`}
-                      title="Restablecer offset general de timestamps a 0s"
-                    >
-                      Reset
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={effectiveTimestampOffset === 0}
+                    onClick={() => onAdjustGlobalTimestampOffset(null)}
+                    className={`font-mono text-[11px] font-semibold w-[54px] text-center py-1 rounded border transition-colors whitespace-nowrap shrink-0 ${
+                      effectiveTimestampOffset === 0
+                        ? isDark
+                          ? 'bg-gray-900 text-gray-600 border-gray-800 cursor-default'
+                          : 'bg-gray-100 text-gray-400 border-gray-200 cursor-default'
+                        : isDark
+                        ? 'bg-gray-800 hover:bg-gray-700 text-gray-200 border-gray-700 cursor-pointer'
+                        : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-300 cursor-pointer'
+                    }`}
+                    title="Restablecer offset general de timestamps a 0s"
+                  >
+                    Reset
+                  </button>
                 </div>
               </div>
             )}

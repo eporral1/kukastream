@@ -107,3 +107,57 @@ export function formatArgentinaDateTime(dateStr?: string | null): string {
 
   return str;
 }
+
+/**
+ * Formats a DB timestamp into Argentine Time with seconds (HH:MM:SS).
+ */
+export function formatArgentinaTimeWithSeconds(dateStr?: string | null | Date | number): string {
+  if (!dateStr) return '--:--:--';
+  if (dateStr instanceof Date) {
+    return `${dateStr.getHours().toString().padStart(2, '0')}:${dateStr.getMinutes().toString().padStart(2, '0')}:${dateStr.getSeconds().toString().padStart(2, '0')}`;
+  }
+  const str = String(dateStr).trim();
+
+  const timeMatch = str.match(/(?:T|\s)(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (timeMatch) {
+    const ss = timeMatch[3] !== undefined ? timeMatch[3] : '00';
+    return `${timeMatch[1].padStart(2, '0')}:${timeMatch[2].padStart(2, '0')}:${ss.padStart(2, '0')}`;
+  }
+
+  if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(str)) {
+    const [h, m, s = '00'] = str.split(':');
+    return `${h.padStart(2, '0')}:${m.padStart(2, '0')}:${s.padStart(2, '0')}`;
+  }
+
+  try {
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) {
+      return `${d.getUTCHours().toString().padStart(2, '0')}:${d.getUTCMinutes().toString().padStart(2, '0')}:${d.getUTCSeconds().toString().padStart(2, '0')}`;
+    }
+  } catch {
+    // fallback
+  }
+
+  return '--:--:--';
+}
+
+/**
+ * Formats full date and time with seconds for display in Argentina (e.g., "30/10/2026 10:03:15 hs")
+ */
+export function formatArgentinaDateTimeWithSeconds(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const str = String(dateStr).trim();
+  const time = formatArgentinaTimeWithSeconds(str);
+  const dateMatch = str.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+
+  if (dateMatch && time !== '--:--:--') {
+    const [, year, month, day] = dateMatch;
+    return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year} ${time} hs`;
+  }
+
+  if (time !== '--:--:--') {
+    return `${time} hs`;
+  }
+
+  return str;
+}

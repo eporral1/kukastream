@@ -1,7 +1,9 @@
-import crypto from 'crypto';
 import { getPool, executeQuery } from './serverDb.ts';
 import { VideoAdsAnalysisResult, DetectedAd } from './serverAdDetector.ts';
 import { isStreamTitleBlocked } from '../config/streamFilters.ts';
+import { buildBrandStreamKey, hashStreamTitle } from './brandStreamKey.ts';
+
+export { buildBrandStreamKey, hashStreamTitle };
 
 export interface BrandMeasuredStream {
   stream_key: string;
@@ -105,34 +107,6 @@ export interface BrandStreamDetailPayload {
   }>;
 }
 
-function normalizeTitleForHash(title?: string | null): string {
-  return String(title || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-/**
- * Deterministic 10-char hex hash of a stream title so eternal channels (which share one video_id
- * across multiple daily shows) get a unique, bookmarkable key per broadcast program.
- */
-export function hashStreamTitle(title?: string | null): string {
-  const norm = normalizeTitleForHash(title);
-  return crypto.createHash('sha256').update(norm || 'untitled').digest('hex').slice(0, 10);
-}
-
-export function buildBrandStreamKey(
-  videoId: string,
-  isEternal: boolean,
-  videoTitle?: string | null
-): string {
-  const cleanVid = String(videoId || '').trim();
-  if (isEternal && normalizeTitleForHash(videoTitle).length > 0) {
-    return `${cleanVid}--${hashStreamTitle(videoTitle)}`;
-  }
-  return cleanVid;
-}
-
 export function parseBrandStreamKey(rawKey: string): {
   videoId: string;
   titleHash: string | null;
@@ -191,6 +165,45 @@ async function ensureAdsCacheTableSafe(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Batch-checks which video_ids already have a cached ad measurement in `public.video_ads_cache`
+ * and returns a map of `video_id -> total_ads`.
+ */
+export async function findVideoIdsWithAdsCache(videoIds: string[]): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const cleanIds = Array.from(new Set(videoIds.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return result;
+
+  const p = getPool();
+  if (!p) return result;
+
+  try {
+    const res: any = await executeQuery(
+      `SELECT video_id, result_json
+       FROM public.video_ads_cache
+       WHERE video_id = ANY($1)`,
+      [cleanIds]
+    );
+    for (const row of res.rows || []) {
+      const vid = String(row.video_id || '').trim();
+      if (!vid) continue;
+      try {
+        const parsed = JSON.parse(row.result_json);
+        const adsCount = Array.isArray(parsed?.ads)
+          ? parsed.ads.length
+          : Number(parsed?.total_ads || 0);
+        result.set(vid, Number.isFinite(adsCount) ? adsCount : 0);
+      } catch {
+        // ignore malformed cache row
+      }
+    }
+  } catch {
+    // ignore if table does not exist yet
+  }
+
+  return result;
 }
 
 function computeAdsMentionAvgViewers(

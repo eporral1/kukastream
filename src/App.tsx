@@ -25,6 +25,7 @@ import { calculateStreamEngagement } from './utils/engagement';
 import { isStreamTitleBlocked } from './config/streamFilters';
 import { formatNumber } from './data/mockData';
 import { buildChannelFixedDescription } from './utils/channelSeo';
+import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from './utils/channelAdminToken';
 
 export interface InitialPrerenderData {
   streams?: Stream[];
@@ -173,7 +174,10 @@ export default function App({ initialData }: AppProps) {
   // Fetch channels list from real DB
   const fetchChannelsData = useCallback(async () => {
     try {
-      const res = await fetch('/api/channels', {
+      const channelsUrl = hasChannelAdminToken()
+        ? `/api/channels?token=${encodeURIComponent(CHANNEL_ADMIN_TOKEN)}`
+        : '/api/channels';
+      const res = await fetch(channelsUrl, {
         headers: {
           'X-App-Client': 'streamingargy',
         },
@@ -386,7 +390,11 @@ export default function App({ initialData }: AppProps) {
       seekQueryParam: seekSec,
     };
   }, [currentPath]);
-  const isBrandsList = normalizedPath === '/' || normalizedPath === '/brands';
+  const isBrandsList =
+    normalizedPath === '/' ||
+    normalizedPath === '/brands' ||
+    normalizedPath === '/index.html' ||
+    normalizedPath === '/home';
   const isBrandsRanking = normalizedPath === '/brands/ranking';
   const isLiveRanking = normalizedPath === '/ranking';
   const isBrandStreamDetail =
@@ -627,7 +635,12 @@ export default function App({ initialData }: AppProps) {
             <ChannelsPage
               channels={channelsList}
               onChannelsLoaded={setChannelsList}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateChannel={(handle) => {
+                const qs = hasChannelAdminToken()
+                  ? `?token=${encodeURIComponent(CHANNEL_ADMIN_TOKEN)}`
+                  : '';
+                navigate(`/channel/${handle}${qs}`);
+              }}
               onNavigateContact={() => navigate('/contacto')}
             />
           ) : normalizedPath === '/superchats' ? (
@@ -716,6 +729,14 @@ export default function App({ initialData }: AppProps) {
               channel={currentChannel}
               liveStream={currentChannelLiveStream}
               onBack={() => navigate('/ranking')}
+              onNavigateBrandStream={(streamKey) => {
+                const params = new URLSearchParams(
+                  typeof window !== 'undefined' ? window.location.search : ''
+                );
+                const token = params.get('token');
+                const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+                navigate(`/brands/${encodeURIComponent(streamKey)}${qs}`);
+              }}
             />
           ) : isLiveRanking ? (
             /* Route: Ranking En Vivo (/ranking) */

@@ -10,6 +10,7 @@ import { SITE_NAME } from '../src/config/site.ts';
 import { formatArgentinaTime, isOctober2026OrLater } from '../src/utils/dateFilter.ts';
 import { getPool, executeQuery, resetPool } from '../src/utils/serverDb.ts';
 import { isStreamTitleBlocked } from '../src/config/streamFilters.ts';
+import { resolveProductionBaseUrl } from '../src/utils/sitemap.ts';
 
 dotenv.config();
 
@@ -180,13 +181,15 @@ async function fetchPrerenderData(): Promise<InitialPrerenderData> {
   };
 }
 
-function buildJsonLd(data: InitialPrerenderData): string {
+function buildJsonLd(data: InitialPrerenderData, productionBaseUrl: string | null): string {
   const channels = data.channelsList && data.channelsList.length > 0 ? data.channelsList : CHANNELS;
+  const homeUrl = productionBaseUrl ? `${productionBaseUrl}/` : undefined;
   const schema = {
     '@context': 'https://schema.org',
     '@graph': [
       {
         '@type': 'WebSite',
+        ...(homeUrl ? { '@id': homeUrl, url: homeUrl } : {}),
         name: SITE_NAME,
         alternateName: 'StreamingArgy Argentina',
         description:
@@ -241,7 +244,13 @@ function buildHomeMetaDescription(data: InitialPrerenderData): string {
     : base;
 }
 
-function injectPrerenderIntoHtml(rawHtml: string, appHtml: string, jsonLdTag: string, metaDescription: string): string {
+function injectPrerenderIntoHtml(
+  rawHtml: string,
+  appHtml: string,
+  jsonLdTag: string,
+  metaDescription: string,
+  productionBaseUrl: string | null
+): string {
   let html = rawHtml;
 
   // 0. If GA_ID is provided in environment (e.g. Vercel GA_ID), replace G-XXXXXXXXXX placeholder in <head>
@@ -264,6 +273,31 @@ function injectPrerenderIntoHtml(rawHtml: string, appHtml: string, jsonLdTag: st
     /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
     `<meta name="twitter:description" content="${escapedDesc}" />`
   );
+
+  // 0c. Inject Home <link rel="canonical"> & <meta property="og:url"> when a production base URL is known
+  if (productionBaseUrl) {
+    const homeCanonical = `${escapeHtmlAttr(productionBaseUrl)}/`;
+    const canonicalTag = `<link rel="canonical" href="${homeCanonical}" data-canonical-origin="locked" />`;
+    const ogUrlTag = `<meta property="og:url" content="${homeCanonical}" />`;
+
+    if (/<link\b[^>]*\brel=["']canonical["'][^>]*>/i.test(html)) {
+      html = html.replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/i, canonicalTag);
+    } else {
+      html = html.replace('</head>', `    ${canonicalTag}\n  </head>`);
+    }
+
+    if (/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/i.test(html)) {
+      html = html.replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/i, ogUrlTag);
+    } else {
+      html = html.replace('</head>', `    ${ogUrlTag}\n  </head>`);
+    }
+  }
+
+  // Ensure explicit index, follow robots tag is present
+  const robotsTag = `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`;
+  if (!/<meta\s+name="robots"/i.test(html)) {
+    html = html.replace('</head>', `    ${robotsTag}\n  </head>`);
+  }
 
   // 1. Inject or update JSON-LD in <head>
   if (html.includes('id="schema-jsonld"')) {
@@ -293,15 +327,22 @@ function injectPrerenderIntoHtml(rawHtml: string, appHtml: string, jsonLdTag: st
 
 async function runPrerender() {
   const initialData = await fetchPrerenderData();
+  const productionBaseUrl = resolveProductionBaseUrl();
   const appHtml = renderToString(<App initialData={initialData} />);
-  const jsonLdTag = buildJsonLd(initialData);
+  const jsonLdTag = buildJsonLd(initialData, productionBaseUrl);
   const metaDescription = buildHomeMetaDescription(initialData);
 
   // Update dist/index.html if built (for Vercel deployment)
   const distIndexPath = path.join(ROOT_DIR, 'dist', 'index.html');
   if (fs.existsSync(distIndexPath)) {
     const distHtml = fs.readFileSync(distIndexPath, 'utf-8');
-    const updatedDistHtml = injectPrerenderIntoHtml(distHtml, appHtml, jsonLdTag, metaDescription);
+    const updatedDistHtml = injectPrerenderIntoHtml(
+      distHtml,
+      appHtml,
+      jsonLdTag,
+      metaDescription,
+      productionBaseUrl
+    );
     fs.writeFileSync(distIndexPath, updatedDistHtml, 'utf-8');
     console.log(`[prerender] Successfully injected prerendered Home HTML (${appHtml.length} chars) into dist/index.html`);
 
@@ -312,11 +353,18 @@ async function runPrerender() {
     console.log('[prerender] Updated src/utils/indexHtmlTemplate.ts for serverless SEO routes.');
   }
 
-  // Also update root index.html so initial load in dev/source has prerendered HTML
+  // Also update root index.html so initial load in dev/source has prerendered HTML (keep root portable without baking deployment-specific canonical)
   const rootIndexPath = path.join(ROOT_DIR, 'index.html');
   if (fs.existsSync(rootIndexPath)) {
     const rootHtml = fs.readFileSync(rootIndexPath, 'utf-8');
-    const updatedRootHtml = injectPrerenderIntoHtml(rootHtml, appHtml, jsonLdTag, metaDescription);
+    const rootJsonLdTag = buildJsonLd(initialData, null);
+    const updatedRootHtml = injectPrerenderIntoHtml(
+      rootHtml,
+      appHtml,
+      rootJsonLdTag,
+      metaDescription,
+      null
+    );
     fs.writeFileSync(rootIndexPath, updatedRootHtml, 'utf-8');
     console.log(`[prerender] Successfully injected prerendered Home HTML (${appHtml.length} chars) into index.html`);
   }

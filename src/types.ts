@@ -125,6 +125,8 @@ export interface Stream {
   engagement_score?: number;
   captions?: string;
   has_captions?: boolean;
+  brand_stream_key?: string;
+  brands_ads_count?: number | null;
   political_analysis?: any;
 }
 

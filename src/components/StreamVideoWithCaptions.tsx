@@ -61,7 +61,12 @@ interface StreamVideoWithCaptionsProps {
   transcribeTriggerSeq?: number;
   stopAdsTriggerSeq?: number;
   analyzeFramesTriggerSeq?: number;
-  onAdsStateChange?: (state: { count: number | null; loading: boolean; frameAnalyzing?: boolean }) => void;
+  onAdsStateChange?: (state: {
+    count: number | null;
+    loading: boolean;
+    frameAnalyzing?: boolean;
+    cacheChecked?: boolean;
+  }) => void;
   onCaptionsStateChange?: (state: {
     status: CaptionDownloadStatus;
     count: number;
@@ -424,6 +429,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const [cues, setCues] = useState<VideoCaptionCue[]>([]);
   const [captionStatus, setCaptionStatus] = useState<CaptionDownloadStatus>('idle');
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
+  const [unavailableDetail, setUnavailableDetail] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
   const [showTranscriptList, setShowTranscriptList] = useState<boolean>(false);
 
@@ -435,6 +441,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const [frameNotice, setFrameNotice] = useState<string | null>(null);
   const [adsError, setAdsError] = useState<string | null>(null);
   const [deletingAds, setDeletingAds] = useState<boolean>(false);
+  const [adsCacheChecked, setAdsCacheChecked] = useState<boolean>(Boolean(initialAdsAnalysis));
 
   const isAdsVisible = alwaysShowAdsPanel
     ? true
@@ -768,7 +775,19 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   );
 
   const applyServerCaptionResponse = useCallback((data: any) => {
-    if (!data?.success) return;
+    if (!data) return;
+    if (data.success === false) {
+      setCaptionStatus('unavailable');
+      setUnavailableReason('request_error');
+      setUnavailableDetail(
+        typeof data.error_detail === 'string' && data.error_detail.trim()
+          ? data.error_detail.trim()
+          : typeof data.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : 'El servidor devolvió un error al obtener subtítulos.'
+      );
+      return;
+    }
     if (Array.isArray(data.cues)) {
       setCues(data.cues);
     }
@@ -777,6 +796,15 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     }
     if (data.reason) {
       setUnavailableReason(String(data.reason));
+    } else if (data.status === 'complete') {
+      setUnavailableReason(null);
+    }
+    if (typeof data.error_detail === 'string' && data.error_detail.trim()) {
+      setUnavailableDetail(data.error_detail.trim());
+    } else if (typeof data.error === 'string' && data.error.trim()) {
+      setUnavailableDetail(data.error.trim());
+    } else if (data.status === 'complete') {
+      setUnavailableDetail(null);
     }
     if (typeof data.progress === 'number') {
       setDownloadProgress(data.progress);
@@ -823,6 +851,8 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     if (!forceRetry && downloadTriggeredRef.current) return;
     downloadTriggeredRef.current = true;
     setCaptionStatus('downloading');
+    setUnavailableReason(null);
+    setUnavailableDetail(null);
 
     let resolvedDuration = videoDuration;
     const p = playerInstanceRef.current;
@@ -855,12 +885,35 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           download_all: true,
         }),
       });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data) {
-        applyServerCaptionResponse(data);
+      const rawText = await res.text().catch(() => '');
+      let data: any = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
       }
-    } catch (err) {
+      if (res.ok && data && data.success !== false) {
+        applyServerCaptionResponse(data);
+      } else {
+        setCaptionStatus('unavailable');
+        setUnavailableReason('request_error');
+        setUnavailableDetail(
+          data?.error_detail ||
+            data?.error ||
+            (rawText
+              ? `HTTP ${res.status}: ${rawText.slice(0, 220)}`
+              : `Error HTTP ${res.status} al solicitar subtítulos`)
+        );
+      }
+    } catch (err: any) {
       console.warn('[StreamVideoWithCaptions] Error starting full caption download:', err);
+      setCaptionStatus('unavailable');
+      setUnavailableReason('request_error');
+      setUnavailableDetail(
+        err?.message || 'Error de red o timeout esperando respuesta de /api/video-captions'
+      );
     }
   }, [videoId, allowCaptionDownload, startDate, endDate, videoDuration, isLive, applyServerCaptionResponse]);
 
@@ -1080,8 +1133,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
       count: adsAnalysis ? adsAnalysis.total_ads : null,
       loading: adsLoading || frameAnalyzing,
       frameAnalyzing,
+      cacheChecked: adsCacheChecked,
     });
-  }, [adsAnalysis, adsLoading, frameAnalyzing]);
+  }, [adsAnalysis, adsLoading, frameAnalyzing, adsCacheChecked]);
 
   // Report captions / transcription status upward for external admin toolbar button
   useEffect(() => {
@@ -1121,6 +1175,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     }
 
     if (captionStatus !== 'downloading') {
+      if (!isVideoVisible) {
+        onRequestShowVideo?.();
+      }
       triggerFullCaptionDownloadOnce(true);
     }
   }, [
@@ -1158,9 +1215,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     hasManualOffsetRef.current = false;
     setCues([]);
     setCaptionStatus('idle');
+    setUnavailableReason(null);
+    setUnavailableDetail(null);
     setDownloadProgress(0);
     adsAnalysisRef.current = initialAdsAnalysis || null;
     setAdsAnalysis(initialAdsAnalysis || null);
+    setAdsCacheChecked(Boolean(initialAdsAnalysis));
     setAdsError(null);
     setShowAdsPanel(Boolean(defaultShowAdsPanel));
     if (typeof initialAdsAnalysis?.clock_offset_sec === 'number' && Number.isFinite(initialAdsAnalysis.clock_offset_sec)) {
@@ -1184,7 +1244,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           })
             .then((r) => r.json())
             .then((data) => {
-              if (cancelled || !data?.success || !data?.found) return;
+              if (cancelled) return;
+              setAdsCacheChecked(true);
+              if (!data?.success || !data?.found) return;
               adsAnalysisRef.current = data as VideoAdsAnalysis;
               setAdsAnalysis(data as VideoAdsAnalysis);
               if (typeof data.clock_offset_sec === 'number' && !hasManualOffsetRef.current) {
@@ -1206,7 +1268,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
               }
             })
             .catch(() => {
-              // ignore cache probe error
+              if (!cancelled) setAdsCacheChecked(true);
             }),
         () => cancelled
       );
@@ -2107,23 +2169,38 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
                   <span>Cargando subtítulos del video ({downloadProgress}%)...</span>
                 </div>
               ) : captionStatus === 'unavailable' ? (
-                <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-gray-400">
-                  <span>
-                    {unavailableReason === 'youtube_ip_blocked'
-                      ? 'Subtítulos nativos de YouTube no accesibles desde este servidor (requiere SUPADATA_API_KEY, YOUTUBE_PROXY_URL o captions en base de datos).'
-                      : isLive
-                      ? 'Subtítulos en HTML disponibles una vez finalizada y archivada la transmisión en vivo.'
-                      : 'Este video no tiene subtítulos disponibles.'}
-                  </span>
-                  {allowCaptionDownload && (
-                    <button
-                      type="button"
-                      onClick={() => triggerFullCaptionDownloadOnce(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Reintentar transcripción</span>
-                    </button>
+                <div className="flex flex-col items-center justify-center gap-2 text-xs text-gray-300 max-w-3xl">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <span className="text-amber-300 font-medium">
+                      {unavailableReason === 'youtube_ip_blocked'
+                        ? 'YouTube bloqueó el acceso directo desde este servidor.'
+                        : unavailableReason === 'supadata_error'
+                        ? 'Error en Supadata al obtener subtítulos.'
+                        : unavailableReason === 'timedtext_failed'
+                        ? 'YouTube detectó pistas de subtítulos pero falló la descarga de timedtext.'
+                        : unavailableReason === 'video_unavailable'
+                        ? 'Video no disponible en YouTube para obtener subtítulos.'
+                        : unavailableReason === 'request_error'
+                        ? 'Error al consultar /api/video-captions.'
+                        : isLive
+                        ? 'Subtítulos en HTML disponibles una vez finalizada y archivada la transmisión en vivo.'
+                        : 'No se pudieron obtener subtítulos para este video.'}
+                    </span>
+                    {allowCaptionDownload && (
+                      <button
+                        type="button"
+                        onClick={() => triggerFullCaptionDownloadOnce(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Reintentar transcripción</span>
+                      </button>
+                    )}
+                  </div>
+                  {unavailableDetail && (
+                    <div className="w-full rounded bg-black/70 border border-white/10 px-2.5 py-1.5 text-left font-mono text-[11px] text-rose-300 break-words select-all">
+                      {unavailableDetail}
+                    </div>
                   )}
                 </div>
               ) : captionStatus === 'complete' ? (
@@ -2241,6 +2318,27 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
                     <Clock className="w-3 h-3 text-gray-500" />
                     <span>{syncedAudience.clockTimeLabel} hs</span>
                   </span>
+
+                  {!hideClockAdjustment && (() => {
+                    const baseStartMs =
+                      parseDbTimestampMs(videoStartDate) ??
+                      parseDbTimestampMs(startDate) ??
+                      (normalizedMeasurements.length > 0 ? normalizedMeasurements[0].tMs : null);
+                    const effectiveStartMs =
+                      baseStartMs !== null ? baseStartMs + Math.round(clockOffsetSec * 1000) : null;
+                    return effectiveStartMs !== null ? (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 px-1.5 py-0.5 rounded"
+                        title={
+                          clockOffsetSec !== 0
+                            ? `Base DB: ${formatClockTimeFromMs(baseStartMs!)} (${formatSignedClockOffset(clockOffsetSec)})`
+                            : 'Start time de la emisión (DB)'
+                        }
+                      >
+                        Start: {formatClockTimeFromMs(effectiveStartMs)}
+                      </span>
+                    ) : null;
+                  })()}
 
                   {!hideClockAdjustment && (
                     <div

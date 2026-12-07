@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool, executeQuery, getCachedResponse, setCachedResponse } from '../utils/serverDb.ts';
 import { isStreamTitleBlocked, getBlockedTitleSqlClause } from '../config/streamFilters.ts';
 import { findVideoIdsWithSavedCaptions } from '../utils/serverVideoCaptions.ts';
+import { buildBrandStreamKey, findVideoIdsWithAdsCache } from '../utils/serverBrands.ts';
 
 const OCT_2026_CUTOFF = '2026-10-31 23:59:59';
 
@@ -465,7 +466,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const standardFinishedLimit = hasAdminToken ? null : 5;
   const standardSqlLimit = hasAdminToken ? null : 15;
 
-  const cacheKey = `api:channel:v7:${cleanParam.toLowerCase()}:${hasAdminToken ? 'admin_all' : 'default'}`;
+  const cacheKey = `api:channel:v8:${cleanParam.toLowerCase()}:${hasAdminToken ? 'admin_all' : 'default'}`;
   const cached = getCachedResponse(cacheKey);
   if (cached) {
     res.setHeader(
@@ -1055,12 +1056,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ...(liveStreamObj?.video_id ? [liveStreamObj.video_id] : []),
           ...finishedStreamsList.map((s: any) => s.video_id).filter(Boolean),
         ];
-        const captionIds = await findVideoIdsWithSavedCaptions(eternalVideoIds);
+        const [captionIds, adsCountMap] = await Promise.all([
+          findVideoIdsWithSavedCaptions(eternalVideoIds),
+          findVideoIdsWithAdsCache(eternalVideoIds),
+        ]);
         if (liveStreamObj && liveStreamObj.video_id) {
           liveStreamObj.has_captions = captionIds.has(liveStreamObj.video_id);
+          liveStreamObj.brand_stream_key = buildBrandStreamKey(
+            liveStreamObj.video_id,
+            true,
+            liveStreamObj.video_title
+          );
+          liveStreamObj.brands_ads_count = adsCountMap.has(liveStreamObj.video_id)
+            ? adsCountMap.get(liveStreamObj.video_id)!
+            : null;
         }
         for (const stream of finishedStreamsList) {
           stream.has_captions = captionIds.has(stream.video_id);
+          if (stream.video_id) {
+            stream.brand_stream_key = buildBrandStreamKey(
+              stream.video_id,
+              true,
+              stream.video_title
+            );
+            stream.brands_ads_count = adsCountMap.has(stream.video_id)
+              ? adsCountMap.get(stream.video_id)!
+              : null;
+          }
         }
       } catch {
         // ignore
@@ -1515,12 +1537,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           channel.avg_unique_commentators = Math.round(totalUc / allChannelVideoIds.length);
         }
 
-        const captionIds = await findVideoIdsWithSavedCaptions(allChannelVideoIds);
+        const [captionIds, adsCountMap] = await Promise.all([
+          findVideoIdsWithSavedCaptions(allChannelVideoIds),
+          findVideoIdsWithAdsCache(allChannelVideoIds),
+        ]);
+        const isEternalType = channel.type === 'eternal';
         if (live && live.video_id) {
           live.has_captions = captionIds.has(live.video_id);
+          live.brand_stream_key = buildBrandStreamKey(
+            live.video_id,
+            isEternalType,
+            live.video_title
+          );
+          live.brands_ads_count = adsCountMap.has(live.video_id)
+            ? adsCountMap.get(live.video_id)!
+            : null;
         }
         for (const stream of finishedStreams) {
           stream.has_captions = captionIds.has(stream.video_id);
+          if (stream.video_id) {
+            stream.brand_stream_key = buildBrandStreamKey(
+              stream.video_id,
+              isEternalType,
+              stream.video_title
+            );
+            stream.brands_ads_count = adsCountMap.has(stream.video_id)
+              ? adsCountMap.get(stream.video_id)!
+              : null;
+          }
         }
       }
     } catch {

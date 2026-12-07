@@ -74,12 +74,37 @@ function escapeXml(unsafe: string): string {
 }
 
 /**
+ * Devuelve la URL base de producción configurada explícitamente por entorno (Vercel / hosting),
+ * o null si solo se conoce un host local/efímero de desarrollo.
+ */
+export function resolveProductionBaseUrl(): string | null {
+  const explicitSiteUrl = process.env.SITE_URL || process.env.PUBLIC_SITE_URL;
+  if (
+    explicitSiteUrl &&
+    !explicitSiteUrl.includes('localhost') &&
+    !explicitSiteUrl.includes('127.0.0.1')
+  ) {
+    return explicitSiteUrl.replace(/\/+$/, '');
+  }
+
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`.replace(/\/+$/, '');
+  }
+
+  return null;
+}
+
+/**
  * Obtiene la URL base del sitio a partir del request actual o variables de entorno.
  */
 export function resolveBaseUrl(headers?: Record<string, string | string[] | undefined>): string {
   const explicitSiteUrl = process.env.SITE_URL || process.env.PUBLIC_SITE_URL;
   if (explicitSiteUrl) {
     return explicitSiteUrl.replace(/\/+$/, '');
+  }
+
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`.replace(/\/+$/, '');
   }
 
   if (headers) {
@@ -91,10 +116,6 @@ export function resolveBaseUrl(headers?: Record<string, string | string[] | unde
       const protocol = protoHeader?.split(',')[0]?.trim() || 'https';
       return `${protocol}://${host}`.replace(/\/+$/, '');
     }
-  }
-
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`.replace(/\/+$/, '');
   }
 
   if (
@@ -190,7 +211,6 @@ export async function generateSitemapXml(baseUrl: string): Promise<string> {
     { path: '/ranking', changefreq: 'always', priority: '0.9' },
     { path: '/channels', changefreq: 'hourly', priority: '0.9' },
     { path: '/streams', changefreq: 'hourly', priority: '0.9' },
-    { path: '/brands', changefreq: 'hourly', priority: '0.8' },
     { path: '/brands/ranking', changefreq: 'hourly', priority: '0.9' },
     { path: '/superchats', changefreq: 'hourly', priority: '0.8' },
     { path: '/usuarios', changefreq: 'hourly', priority: '0.8' },
@@ -690,7 +710,8 @@ export async function resolveRouteSeoMeta(
     };
   }
 
-  if (cleanPath === '/' || cleanPath === '/brands') {
+  if (cleanPath === '/' || cleanPath === '/brands' || cleanPath === '/index.html' || cleanPath === '/home') {
+    const homeCanonicalUrl = `${cleanBase}/`;
     const title = `${SITE_NAME} - Brands & Auditoría de Pauta en Streaming`;
     let summary = {
       total_streams: 0,
@@ -738,8 +759,8 @@ export async function resolveRouteSeoMeta(
     const schema = {
       '@context': 'https://schema.org',
       '@type': 'CollectionPage',
-      '@id': canonicalUrl,
-      url: canonicalUrl,
+      '@id': homeCanonicalUrl,
+      url: homeCanonicalUrl,
       name: title,
       description,
       inLanguage: 'es-AR',
@@ -762,7 +783,7 @@ export async function resolveRouteSeoMeta(
     return {
       title,
       description,
-      canonicalUrl,
+      canonicalUrl: homeCanonicalUrl,
       jsonLd: `<script id="schema-jsonld" type="application/ld+json">${JSON.stringify(schema)}</script>`,
       prerenderBody,
     };
@@ -1211,17 +1232,20 @@ export function applySeoToHtml(html: string, seo: RouteSeoData): string {
 
   if (seo.canonicalUrl) {
     const escapedCanonical = escapeHtmlAttrServer(seo.canonicalUrl);
-    const canonicalTag = `<link rel="canonical" href="${escapedCanonical}" />`;
+    const isLockedOrigin = Boolean(resolveProductionBaseUrl());
+    const canonicalTag = isLockedOrigin
+      ? `<link rel="canonical" href="${escapedCanonical}" data-canonical-origin="locked" />`
+      : `<link rel="canonical" href="${escapedCanonical}" />`;
     const ogUrlTag = `<meta property="og:url" content="${escapedCanonical}" />`;
 
-    if (/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i.test(out)) {
-      out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, () => canonicalTag);
+    if (/<link\b[^>]*\brel=["']canonical["'][^>]*>/i.test(out)) {
+      out = out.replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/i, () => canonicalTag);
     } else {
       out = out.replace('</head>', () => `    ${canonicalTag}\n  </head>`);
     }
 
-    if (/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i.test(out)) {
-      out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i, () => ogUrlTag);
+    if (/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/i.test(out)) {
+      out = out.replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/i, () => ogUrlTag);
     } else {
       out = out.replace('</head>', () => `    ${ogUrlTag}\n  </head>`);
     }

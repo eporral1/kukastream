@@ -6,6 +6,7 @@ import { Search, ExternalLink, BarChart2, Radio, Heart, MessageSquare, DollarSig
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { calculateChannelEngagement } from '../utils/engagement';
+import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
 
 interface ChannelsPageProps {
   channels?: Channel[];
@@ -33,14 +34,25 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
   const [selectedCommentsChannel, setSelectedCommentsChannel] = useState<Channel | null>(null);
   const [filterSuperchatsOnly, setFilterSuperchatsOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<ChannelSortOption>('viewers');
+  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+
+  useEffect(() => {
+    const syncToken = () => setIsAdminMode(hasChannelAdminToken());
+    syncToken();
+    window.addEventListener('popstate', syncToken);
+    return () => window.removeEventListener('popstate', syncToken);
+  }, []);
 
   const fetchChannels = useCallback(
-    async (sort: ChannelSortOption) => {
+    async (sort: ChannelSortOption, adminMode: boolean) => {
       setIsLoading(true);
       try {
         const params = new URLSearchParams();
         if (sort) {
           params.append('sort', sort);
+        }
+        if (adminMode) {
+          params.append('token', CHANNEL_ADMIN_TOKEN);
         }
         const queryString = params.toString();
         const url = queryString ? `/api/channels?${queryString}` : '/api/channels';
@@ -68,19 +80,21 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
   );
 
   useEffect(() => {
-    fetchChannels(sortBy);
-  }, [fetchChannels, sortBy]);
+    fetchChannels(sortBy, isAdminMode);
+  }, [fetchChannels, sortBy, isAdminMode]);
 
   const filteredChannels = useMemo(() => {
     if (!Array.isArray(channels)) return [];
     const list = channels.filter((ch) => {
       if (!ch) return false;
-      if (ch.channel === '@Radio10am') return false;
+      if (!isAdminMode) {
+        if (ch.channel === '@Radio10am') return false;
 
-      // Solo mostrar los canales activos (active = 1)
-      if (ch.active !== undefined && ch.active !== null) {
-        const isActive = ch.active === 1 || ch.active === '1' || ch.active === true;
-        if (!isActive) return false;
+        // Solo mostrar los canales activos (active = 1)
+        if (ch.active !== undefined && ch.active !== null) {
+          const isActive = ch.active === 1 || ch.active === '1' || ch.active === true;
+          if (!isActive) return false;
+        }
       }
 
       const channelName = (ch.channel_name || '').toLowerCase();
@@ -127,7 +141,7 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
       // default: 'viewers'
       return bAvg - aAvg;
     });
-  }, [channels, searchQuery, selectedTag, filterSuperchatsOnly, sortBy]);
+  }, [channels, searchQuery, selectedTag, filterSuperchatsOnly, sortBy, isAdminMode]);
 
   useEffect(() => {
     const sourceList = filteredChannels.length > 0 ? filteredChannels : channels;
@@ -204,7 +218,11 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
       {/* Channels List */}
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-gray-500 px-1">
-          <span>{/*Mostrando {filteredChannels.length} canales*/} Últimos 7 días hábiles</span>
+          <span>
+            {isAdminMode
+              ? `Mostrando ${filteredChannels.length} canales · Últimos 7 días hábiles`
+              : 'Últimos 7 días hábiles'}
+          </span>
 
           <div className="flex items-center gap-2">
             <label htmlFor="channels-sort-select" className="text-xs font-semibold text-gray-600 shrink-0">
@@ -249,7 +267,13 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
           </div>
         ) : (
           <>
-            {filteredChannels.slice(0, 10).map((channel, index) => {
+            {(isAdminMode ? filteredChannels : filteredChannels.slice(0, 10)).map((channel, index) => {
+            const isChannelActive =
+              channel.active === undefined ||
+              channel.active === null ||
+              channel.active === 1 ||
+              channel.active === '1' ||
+              channel.active === true;
             const hasSuperchats = (channel.superchats_count && channel.superchats_count > 0) ||
               (channel.comments_sample && channel.comments_sample.some(c => c.is_superchat));
             const avgViewers = Number(channel.avg_viewers || 0);
@@ -301,6 +325,12 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
                             {formatSubs(channel.subs)} subs
                           </span>
+
+                          {isAdminMode && !isChannelActive && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">
+                              Inactivo
+                            </span>
+                          )}
 
                           {/* Superchat Highlight Tag if present */}
                           {hasSuperchats && (
@@ -401,9 +431,16 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                           >
                             {channel.channel_name}
                           </button>
-                          <span className="text-xs text-gray-500 font-medium">
-                            {formatSubs(channel.subs)}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {isAdminMode && !isChannelActive && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700">
+                                Inactivo
+                              </span>
+                            )}
+                            <span className="text-xs text-gray-500 font-medium">
+                              {formatSubs(channel.subs)}
+                            </span>
+                          </div>
                         </div>
 
                         {/* Superchat badge on mobile */}
@@ -461,14 +498,16 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
               </div>
             );
           })}
-          <div className="pt-2 flex justify-center">
-            <button
-              onClick={() => onNavigateContact?.()}
-              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-sm transition-colors cursor-pointer"
-            >
-              Ver más
-            </button>
-          </div>
+          {!isAdminMode && (
+            <div className="pt-2 flex justify-center">
+              <button
+                onClick={() => onNavigateContact?.()}
+                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-sm transition-colors cursor-pointer"
+              >
+                Ver más
+              </button>
+            </div>
+          )}
           </>
         )}
       </div>

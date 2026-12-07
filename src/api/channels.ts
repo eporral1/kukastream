@@ -368,8 +368,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
+  const hasAdminToken = String(req.query.token || '').trim() === '31415927';
   const sortParam = (((req.query.sort || '') as string) || 'engagement').toLowerCase();
-  const cacheKey = 'api:channels:v7:7bdays';
+  const cacheKey = hasAdminToken ? 'api:channels:v7:7bdays:admin' : 'api:channels:v7:7bdays';
   const cached = getCachedResponse(cacheKey);
   if (cached && Array.isArray(cached.channels)) {
     const sortedChannels = [...cached.channels].sort((a: any, b: any) => {
@@ -379,7 +380,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (sortParam === 'chat_users') return (Number(b.chatters_per_viewer) || 0) - (Number(a.chatters_per_viewer) || 0);
       return (Number(b.engagement_score) || 0) - (Number(a.engagement_score) || 0) || (Number(b.avg_viewers) || 0) - (Number(a.avg_viewers) || 0);
     });
-    res.setHeader('Cache-Control', 'public, s-maxage=20, stale-while-revalidate=40');
+    res.setHeader(
+      'Cache-Control',
+      hasAdminToken ? 'no-store, no-cache, must-revalidate' : 'public, s-maxage=20, stale-while-revalidate=40'
+    );
     return res.status(200).json({ ...cached, channels: sortedChannels });
   }
 
@@ -473,7 +477,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         COALESCE(cs.comments_per_user, 0)::numeric AS comments_per_user
       FROM public.channels c
       LEFT JOIN channel_stats cs ON cs.channel_id = c.channel_id
-      WHERE c.active::text IN ('1', 'true')
+      ${hasAdminToken ? '' : "WHERE c.active::text IN ('1', 'true')"}
       ORDER BY avg_viewers DESC;
     `;
     let result: any;
@@ -525,7 +529,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           0::numeric AS comments_per_user
         FROM public.channels c
         LEFT JOIN channel_ratios cr ON cr.channel_id = c.channel_id
-        WHERE c.active::text IN ('1', 'true')
+        ${hasAdminToken ? '' : "WHERE c.active::text IN ('1', 'true')"}
         ORDER BY avg_viewers DESC;
       `;
       result = await executeQuery(query);
@@ -545,7 +549,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const payload = { success: true, channels: result.rows };
     setCachedResponse(cacheKey, payload, 15000);
-    res.setHeader('Cache-Control', 'public, s-maxage=20, stale-while-revalidate=40');
+    res.setHeader(
+      'Cache-Control',
+      hasAdminToken ? 'no-store, no-cache, must-revalidate' : 'public, s-maxage=20, stale-while-revalidate=40'
+    );
     return res.status(200).json(payload);
   } catch (err: any) {
     console.error('Error in /api/channels:', err);
