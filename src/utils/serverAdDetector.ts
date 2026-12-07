@@ -2,18 +2,14 @@
 // import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { execFile } from 'child_process';
 import fs from 'fs/promises';
-import http from 'http';
 import os from 'os';
 import path from 'path';
-import { Readable } from 'stream';
 import { promisify } from 'util';
 import ffmpegStaticPath from 'ffmpeg-static';
 import { Innertube, ClientType } from 'youtubei.js';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
 import {
-  ensureYouTubeJsEvaluator,
-  mintYouTubePoTokens,
   getStoredYouTubeOAuthTokens,
   buildYouTubeJsOAuth2Tokens,
   saveYouTubeOAuthTokens,
@@ -1691,50 +1687,18 @@ function pickBestDirectUrlFromRawFormats(data: any): string | null {
   return null;
 }
 
-function extractRawNParam(fmt: any): string {
-  try {
-    const raw = fmt?.url || fmt?.signature_cipher || fmt?.cipher || '';
-    if (!raw) return '';
-    const sp = new URLSearchParams(String(raw));
-    const innerUrl = sp.get('url') || String(raw);
-    return new URL(innerUrl).searchParams.get('n') || '';
-  } catch {
-    return '';
-  }
-}
-
 async function pickDecipheredUrlFromYouTubeJsInfo(
   yt: Innertube,
-  info: any,
-  poTokens?: { sessionPoToken?: string; contentPoToken?: string } | null
-): Promise<{ urls: string[]; baseUrls: string[]; note: string }> {
-  const urls: string[] = [];
-  const baseUrls: string[] = [];
-  const pushUrl = (u?: string | null) => {
-    const clean = String(u || '').trim();
-    if (clean && /^https?:\/\//i.test(clean) && !urls.includes(clean)) {
-      urls.push(clean);
-    }
-  };
-  const pushBase = (u?: string | null) => {
-    const clean = String(u || '').trim();
-    if (clean && /^https?:\/\//i.test(clean) && !baseUrls.includes(clean)) {
-      baseUrls.push(clean);
-    }
-  };
+  info: any
+): Promise<string | null> {
+  if (info?.streaming_data?.hls_manifest_url) {
+    // Prefer progressive/adaptive mp4 when directly available for fast ffmpeg -ss seeking; fallback to HLS
+  }
 
-  const rawFormats: any[] = info?.streaming_data?.formats || [];
-  const rawAdaptive: any[] = info?.streaming_data?.adaptive_formats || [];
-  const sampleAdap = rawAdaptive.find((f) => f?.has_video) || rawAdaptive[0];
-  const adapInfo = sampleAdap
-    ? `adapSample(itag=${sampleAdap.itag},hasU=${Boolean(sampleAdap.url)},hasSC=${Boolean(sampleAdap.signature_cipher)},hasC=${Boolean(sampleAdap.cipher)},mime=${String(sampleAdap.mime_type || '').split(';')[0]})`
-    : 'adapSample=none';
-  const allFormats: any[] = [...rawFormats, ...rawAdaptive].filter(
-    (f) => f?.has_video && (f?.url || f?.signature_cipher || f?.cipher)
-  );
-
-  const decipherErrors: string[] = [];
-  const urlNotes: string[] = [];
+  const allFormats: any[] = [
+    ...(info?.streaming_data?.formats || []),
+    ...(info?.streaming_data?.adaptive_formats || []),
+  ].filter((f) => f?.has_video && (f?.url || f?.signature_cipher || f?.cipher));
 
   if (allFormats.length > 0) {
     allFormats.sort((a, b) => {
@@ -1749,142 +1713,32 @@ async function pickDecipheredUrlFromYouTubeJsInfo(
       return score(b) - score(a);
     });
 
-    for (const fmt of allFormats.slice(0, 6)) {
+    for (const fmt of allFormats.slice(0, 4)) {
       try {
-        const rawN = extractRawNParam(fmt);
         const dec = yt.session?.player ? await fmt.decipher(yt.session.player) : fmt.url;
         if (dec && /^https?:\/\//i.test(String(dec))) {
-          const decStr = String(dec);
-          let nVal = '';
-          let cVal = '';
-          let paramKeys = '';
-          try {
-            const parsed = new URL(decStr);
-            nVal = parsed.searchParams.get('n') || '';
-            cVal = parsed.searchParams.get('c') || '';
-            paramKeys = Array.from(parsed.searchParams.keys())
-              .filter((k) => ['c', 'cver', 'n', 'sig', 'lsig', 's', 'sp', 'pot', 'sabr', 'gcr', 'sparams'].includes(k))
-              .join('+');
-          } catch {
-            // ignore URL parse
-          }
-          if (nVal.startsWith('enhanced_except_')) {
-            decipherErrors.push(`nsig_failed(${fmt.itag}): ${nVal.slice(0, 28)}`);
-            continue;
-          }
-          const cpn = String(info?.cpn || '').trim();
-          let baseUrl = decStr;
-          if (cpn && !/[?&]cpn=/.test(baseUrl)) {
-            baseUrl += `${baseUrl.includes('?') ? '&' : '?'}cpn=${encodeURIComponent(cpn)}`;
-          }
-          pushBase(baseUrl);
-          const potVal = poTokens?.contentPoToken || poTokens?.sessionPoToken;
-          let finalUrl = baseUrl;
-          if (potVal && !/[?&]pot=/.test(finalUrl)) {
-            finalUrl += `${finalUrl.includes('?') ? '&' : '?'}pot=${encodeURIComponent(potVal)}`;
-          }
-          const nSummary = rawN && nVal && rawN !== nVal ? `${rawN}->${nVal}` : nVal || 'none';
-          urlNotes.push(
-            `itag=${fmt.itag}(c=${cVal || '?'},n=${nSummary},k=${paramKeys},sc=${Boolean(fmt.signature_cipher)},live=${Boolean(info?.basic_info?.is_live)},pid=${yt.session?.player?.player_id || '?'})`
-          );
-          pushUrl(finalUrl);
-          if (urls.length >= 3) break;
+          return String(dec);
         }
-      } catch (err: any) {
-        decipherErrors.push(String(err?.message || err).slice(0, 80));
-        if (fmt.url && /^https?:\/\//i.test(String(fmt.url)) && !fmt.signature_cipher && !fmt.cipher) {
-          pushBase(String(fmt.url));
-          pushUrl(String(fmt.url));
+      } catch {
+        if (fmt.url && /^https?:\/\//i.test(String(fmt.url))) {
+          return String(fmt.url);
         }
       }
     }
   }
 
   if (info?.streaming_data?.hls_manifest_url) {
-    const hls = String(info.streaming_data.hls_manifest_url);
-    pushBase(hls);
-    pushUrl(hls);
+    return String(info.streaming_data.hls_manifest_url);
   }
-
-  const note =
-    urls.length > 0
-      ? `raw=${rawFormats.length}+${rawAdaptive.length}, ${adapInfo}, match=${allFormats.length}, urls=${urls.length} [${urlNotes.join(',')}]${info?.streaming_data?.hls_manifest_url ? ', hls=si' : ''}`
-      : `raw=${rawFormats.length}+${rawAdaptive.length}, ${adapInfo}, match=${allFormats.length}, hls=${info?.streaming_data?.hls_manifest_url ? 'si' : 'no'}${
-          decipherErrors.length > 0 ? `, err=${decipherErrors[0]}` : ''
-        }`;
-
-  return { urls, baseUrls, note };
-}
-
-async function probeStreamCandidateUrl(
-  url: string,
-  userAgent?: string,
-  dispatcher?: any,
-  omitOriginHeaders = false
-): Promise<{ ok: boolean; status: number | string }> {
-  const isM3u8 = /\.m3u8(\?|$)|\/manifest\/hls_/i.test(url);
-  const streamHeaders: Record<string, string> = {
-    Accept: '*/*',
-  };
-  if (!omitOriginHeaders) {
-    streamHeaders.Origin = 'https://www.youtube.com';
-    streamHeaders.Referer = 'https://www.youtube.com/';
-  }
-  if (userAgent) streamHeaders['User-Agent'] = userAgent;
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4500);
-  try {
-    const headers: Record<string, string> = { ...streamHeaders };
-    if (!isM3u8) headers.Range = 'bytes=0-1023';
-    const opts: any = { headers, signal: ctrl.signal };
-    if (dispatcher) opts.dispatcher = dispatcher;
-    const resp = await fetch(url, opts);
-    clearTimeout(timer);
-    if (resp.status < 400) {
-      return { ok: true, status: resp.status };
-    }
-    // Retry using YouTube's &range=0-1023 query parameter instead of HTTP Range header
-    if (!isM3u8) {
-      const rangeUrl = `${url}${url.includes('?') ? '&' : '?'}range=0-1023`;
-      const ctrl2 = new AbortController();
-      const timer2 = setTimeout(() => ctrl2.abort(), 4500);
-      try {
-        const opts2: any = { headers: streamHeaders, signal: ctrl2.signal };
-        if (dispatcher) opts2.dispatcher = dispatcher;
-        const resp2 = await fetch(rangeUrl, opts2);
-        clearTimeout(timer2);
-        if (resp2.status < 400) {
-          return { ok: true, status: `${resp.status}/q${resp2.status}` };
-        }
-        return { ok: false, status: `${resp.status}/q${resp2.status}` };
-      } catch (e2: any) {
-        clearTimeout(timer2);
-        return { ok: false, status: `${resp.status}/${e2?.name === 'AbortError' ? 'timeout' : 'err'}` };
-      }
-    }
-    return { ok: false, status: resp.status };
-  } catch (err: any) {
-    clearTimeout(timer);
-    return { ok: false, status: err?.name === 'AbortError' ? 'timeout' : String(err?.message || err).slice(0, 60) };
-  }
+  return null;
 }
 
 async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
   url: string | null;
-  urls: string[];
   diagnostics: string[];
   needsAuth: boolean;
 }> {
-  ensureYouTubeJsEvaluator();
   const diagnostics: string[] = [];
-  const verifiedUrls: string[] = [];
-  const fallbackUrls: string[] = [];
-  const addFallback = (list: string[]) => {
-    for (const u of list) {
-      if (u && !fallbackUrls.includes(u)) fallbackUrls.push(u);
-    }
-  };
   let sawLoginRequired = false;
   let dispatcher: any = undefined;
   const proxyUrl = (process.env.YOUTUBE_PROXY_URL || '').trim();
@@ -1899,74 +1753,19 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
     }
   }
   const proxyFetch = await createYouTubeProxyFetch();
-  const poTokens = await mintYouTubePoTokens(videoId);
-  if (poTokens) {
-    diagnostics.push(`BotGuard poToken: OK`);
-  } else {
-    diagnostics.push(`BotGuard poToken: unavailable`);
-  }
 
-  // Helper to probe candidate base URLs across no-pot / sessionPot / contentPot / plain headers
-  const probeUrlMatrix = async (
-    baseUrls: string[],
-    ua?: string
-  ): Promise<{ working: string[]; summary: string }> => {
-    const working: string[] = [];
-    const statuses: string[] = [];
-    for (const base of baseUrls.slice(0, 2)) {
-      const variants: Array<{ label: string; u: string; noOrigin?: boolean }> = [
-        { label: 'noPot', u: base },
-      ];
-      if (poTokens?.sessionPoToken && !/[?&]pot=/.test(base)) {
-        variants.push({
-          label: 'sPot',
-          u: `${base}${base.includes('?') ? '&' : '?'}pot=${encodeURIComponent(poTokens.sessionPoToken)}`,
-        });
-      }
-      if (poTokens?.contentPoToken && !/[?&]pot=/.test(base)) {
-        variants.push({
-          label: 'cPot',
-          u: `${base}${base.includes('?') ? '&' : '?'}pot=${encodeURIComponent(poTokens.contentPoToken)}`,
-        });
-      }
-      variants.push({ label: 'plain', u: base, noOrigin: true });
-
-      for (const v of variants) {
-        const pr = await probeStreamCandidateUrl(v.u, v.noOrigin ? undefined : ua, dispatcher, v.noOrigin);
-        statuses.push(`${v.label}=${pr.status}`);
-        if (pr.ok) {
-          working.push(v.u);
-          break;
-        }
-      }
-      if (working.length > 0) break;
-    }
-    return { working, summary: statuses.join(',') };
-  };
-
-  // 1) Try stored YouTube OAuth2 (TV Device Sign-In) across TV & TV_SIMPLY
+  // 1) Try stored YouTube OAuth2 (TV Device Sign-In)
   try {
     const oauthTokens = await getStoredYouTubeOAuthTokens();
     if (oauthTokens) {
-      const tvUa = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
       for (const ct of [ClientType.TV, ClientType.TV_SIMPLY]) {
         try {
-          let yt: Innertube;
-          try {
-            yt = await Innertube.create({
-              retrieve_player: true,
-              generate_session_locally: false,
-              client_type: ct,
-              ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
-            });
-          } catch {
-            yt = await Innertube.create({
-              retrieve_player: true,
-              generate_session_locally: true,
-              client_type: ct,
-              ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
-            });
-          }
+          const yt = await Innertube.create({
+            retrieve_player: true,
+            generate_session_locally: true,
+            client_type: ct,
+            ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
+          });
           yt.session.on('update-credentials', (ev: any) => {
             if (ev?.credentials?.access_token && ev?.credentials?.refresh_token) {
               saveYouTubeOAuthTokens({
@@ -1977,30 +1776,17 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
             }
           });
           await yt.session.signIn(buildYouTubeJsOAuth2Tokens(oauthTokens));
-
           const info = await yt.getBasicInfo(videoId);
           const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
           const reason = String(info?.playability_status?.reason || '').trim();
-          const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info, poTokens);
-          if (picked.baseUrls.length > 0) {
-            addFallback(picked.urls);
-            const mat = await probeUrlMatrix(picked.baseUrls, ct === ClientType.TV ? tvUa : undefined);
-            diagnostics.push(`${ct}(OAuth): OK (${picked.note}) -> CDN=[${mat.summary}]`);
-            if (mat.working.length > 0) {
-              verifiedUrls.push(...mat.working);
-              return {
-                url: verifiedUrls[0],
-                urls: verifiedUrls,
-                diagnostics,
-                needsAuth: false,
-              };
-            }
-            continue;
+          const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info);
+          if (picked) {
+            return { url: picked, diagnostics: [...diagnostics, `${ct}(OAuth): OK`], needsAuth: false };
           }
           if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
-          diagnostics.push(`${ct}(OAuth): ${status}${reason ? ` - ${reason}` : ''} (${picked.note})`);
+          diagnostics.push(`${ct}(OAuth): ${status}${reason ? ` - ${reason}` : ''}`);
         } catch (err: any) {
-          diagnostics.push(`${ct}(OAuth): ${String(err?.message || err).slice(0, 110)}`);
+          diagnostics.push(`${ct}(OAuth): ${String(err?.message || err).slice(0, 120)}`);
         }
       }
     }
@@ -2008,62 +1794,33 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
     diagnostics.push(`OAuth load error: ${String(err?.message || err).slice(0, 100)}`);
   }
 
-  // 2) Try fresh WEB / MWEB with BotGuard PO Token (and optional stored cookies)
+  // 2) Try stored DB cookies or YOUTUBE_COOKIES env var
   const cookiesRes = await getEffectiveYouTubeCookies();
-  const webClients: Array<{ label: string; ct: ClientType; cookie?: string }> = [];
-  if (cookiesRes.parsed) {
-    webClients.push(
-      { label: 'WEB(Cookies)', ct: ClientType.WEB, cookie: cookiesRes.parsed.cookieHeader },
-      { label: 'MWEB(Cookies)', ct: ClientType.MWEB, cookie: cookiesRes.parsed.cookieHeader },
-      { label: 'TVHTML5(Cookies)', ct: ClientType.TV, cookie: cookiesRes.parsed.cookieHeader }
-    );
-  }
-  if (poTokens) {
-    webClients.push(
-      { label: 'WEB(poToken)', ct: ClientType.WEB },
-      { label: 'MWEB(poToken)', ct: ClientType.MWEB },
-      { label: 'WEB_EMBED(poToken)', ct: ClientType.WEB_EMBEDDED }
-    );
-  }
-
-  for (const wc of webClients) {
-    try {
-      const yt = await Innertube.create({
-        retrieve_player: true,
-        generate_session_locally: true,
-        client_type: wc.ct,
-        ...(wc.cookie ? { cookie: wc.cookie } : {}),
-        ...(poTokens?.visitorData ? { visitor_data: poTokens.visitorData } : {}),
-        ...(poTokens?.sessionPoToken ? { po_token: poTokens.sessionPoToken } : {}),
-        ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
-      });
-      const info = await yt.getBasicInfo(videoId);
-      const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
-      const reason = String(info?.playability_status?.reason || '').trim();
-      const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info, poTokens);
-      if (picked.baseUrls.length > 0) {
-        addFallback(picked.urls);
-        const mat = await probeUrlMatrix(picked.baseUrls);
-        diagnostics.push(`${wc.label}: OK (${picked.note}) -> CDN=[${mat.summary}]`);
-        if (mat.working.length > 0) {
-          return {
-            url: mat.working[0],
-            urls: mat.working,
-            diagnostics,
-            needsAuth: false,
-          };
-        }
-        continue;
-      }
-      if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
-      diagnostics.push(`${wc.label}: ${status}${reason ? ` - ${reason}` : ''} (${picked.note})`);
-    } catch (err: any) {
-      diagnostics.push(`${wc.label}: ${String(err?.message || err).slice(0, 120)}`);
-    }
-  }
-
   if (cookiesRes.parsed) {
     const parsedCookies = cookiesRes.parsed;
+    for (const ct of [ClientType.WEB, ClientType.MWEB, ClientType.TV]) {
+      try {
+        const yt = await Innertube.create({
+          retrieve_player: true,
+          generate_session_locally: true,
+          client_type: ct,
+          cookie: parsedCookies.cookieHeader,
+          ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
+        });
+        const info = await yt.getBasicInfo(videoId);
+        const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
+        const reason = String(info?.playability_status?.reason || '').trim();
+        const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info);
+        if (picked) {
+          return { url: picked, diagnostics: [...diagnostics, `${ct}(Cookies): OK`], needsAuth: false };
+        }
+        if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
+        diagnostics.push(`${ct}(Cookies): ${status}${reason ? ` - ${reason}` : ''}`);
+      } catch (err: any) {
+        diagnostics.push(`${ct}(Cookies): ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
+
     // Raw authenticated WEB fallback (in case youtubei.js parser hits an unexpected node)
     try {
       const authHeaders = buildYouTubeAuthHeaders(parsedCookies, videoId);
@@ -2097,17 +1854,7 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
         const data: any = await resp.json().catch(() => null);
         const rawUrl = pickBestDirectUrlFromRawFormats(data);
         if (rawUrl) {
-          addFallback([rawUrl]);
-          const pr = await probeStreamCandidateUrl(rawUrl, undefined, dispatcher);
-          diagnostics.push(`WEB_RAW(Cookies): OK -> CDN=${pr.status}`);
-          if (pr.ok) {
-            return {
-              url: rawUrl,
-              urls: [rawUrl],
-              diagnostics,
-              needsAuth: false,
-            };
-          }
+          return { url: rawUrl, diagnostics: [...diagnostics, 'WEB_RAW(Cookies): OK'], needsAuth: false };
         }
       }
     } catch {
@@ -2167,18 +1914,7 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
       const data: any = await resp.json().catch(() => null);
       const rawUrl = pickBestDirectUrlFromRawFormats(data);
       if (rawUrl) {
-        addFallback([rawUrl]);
-        const pr = await probeStreamCandidateUrl(rawUrl, c.ua, dispatcher);
-        diagnostics.push(`${c.clientName}: OK -> CDN=${pr.status}`);
-        if (pr.ok) {
-          return {
-            url: rawUrl,
-            urls: [rawUrl],
-            diagnostics,
-            needsAuth: false,
-          };
-        }
-        continue;
+        return { url: rawUrl, diagnostics: [...diagnostics, `${c.clientName}: OK`], needsAuth: false };
       }
       const status = String(data?.playabilityStatus?.status || 'UNKNOWN').toUpperCase();
       const reason = String(data?.playabilityStatus?.reason || '').trim();
@@ -2189,12 +1925,7 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
     }
   }
 
-  return {
-    url: fallbackUrls[0] || null,
-    urls: fallbackUrls,
-    diagnostics,
-    needsAuth: sawLoginRequired || fallbackUrls.length === 0,
-  };
+  return { url: null, diagnostics, needsAuth: sawLoginRequired };
 }
 
 export async function testYouTubeStreamAccess(videoId = '79pxuu-OGL8'): Promise<{
@@ -2205,9 +1936,8 @@ export async function testYouTubeStreamAccess(videoId = '79pxuu-OGL8'): Promise<
 }> {
   const safeId = /^[A-Za-z0-9_-]{6,32}$/.test(videoId) ? videoId : '79pxuu-OGL8';
   const res = await resolveDirectStreamUrlViaInnerTube(safeId);
-  const ok = res.diagnostics.some((d) => /-> CDN=?(?:\[[^\]]*=\b20[06]\b|\[[^\]]*\b20[06]\b|\b20[06]\b)/.test(d));
   return {
-    ok,
+    ok: Boolean(res.url),
     video_id: safeId,
     diagnostics: res.diagnostics,
     needs_auth: res.needsAuth,
@@ -2285,58 +2015,6 @@ async function resolveFfmpegBinary(): Promise<string> {
   return 'ffmpeg';
 }
 
-async function startStreamRelayProxy(
-  targetUrl: string,
-  userAgent: string,
-  dispatcher?: any
-): Promise<{ localUrl: string; close: () => Promise<void> }> {
-  const server = http.createServer(async (req, res) => {
-    try {
-      const headers: Record<string, string> = {
-        Accept: '*/*',
-        'User-Agent': userAgent,
-        Origin: 'https://www.youtube.com',
-        Referer: 'https://www.youtube.com/',
-      };
-      if (req.headers.range) {
-        headers.Range = String(req.headers.range);
-      }
-      const opts: any = { method: req.method || 'GET', headers };
-      if (dispatcher) opts.dispatcher = dispatcher;
-      const upstream = await fetch(targetUrl, opts);
-      const outHeaders: Record<string, string> = {};
-      for (const key of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-        const val = upstream.headers.get(key);
-        if (val) outHeaders[key] = val;
-      }
-      res.writeHead(upstream.status, outHeaders);
-      if (upstream.body && req.method !== 'HEAD') {
-        const nodeStream = Readable.fromWeb(upstream.body as any);
-        nodeStream.on('error', () => res.destroy());
-        nodeStream.pipe(res);
-      } else {
-        res.end();
-      }
-    } catch {
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
-    }
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address() as { port: number };
-  return {
-    localUrl: `http://127.0.0.1:${addr.port}/video.mp4`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      }),
-  };
-}
-
 /**
  * Extracts bottom-strip (lower ~35%, scaled to minimum legible 640px width) JPEG frames
  * every `stepSec` seconds across `[winStart, winEnd)`.
@@ -2348,50 +2026,10 @@ async function extractFfmpegFramesForWindow(
   winEnd: number,
   stepSec: number,
   signal?: AbortSignal
-): Promise<{ frames: Array<{ sec: number; base64: string }>; errorDetail?: string }> {
+): Promise<Array<{ sec: number; base64: string }>> {
   const ffmpegBin = await resolveFfmpegBinary();
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ytframes-'));
   const frames: Array<{ sec: number; base64: string }> = [];
-  let lastFfmpegError = '';
-  const streamUa = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
-  const isLocalOrFile = /^http:\/\/127\.0\.0\.1|^file:|\//i.test(streamUrl) && !/^https:\/\//i.test(streamUrl);
-  let relay: { localUrl: string; close: () => Promise<void> } | null = null;
-  let activeInputUrl = streamUrl;
-  let usingRelay = false;
-
-  const formatExecErr = (err: any): string => {
-    const rawStderr = String(err?.stderr || '').trim().replace(/\s+/g, ' ');
-    if (rawStderr) return rawStderr.slice(-240);
-    const rawMsg = String(err?.message || '').trim().replace(/\s+/g, ' ');
-    return rawMsg.slice(-240);
-  };
-
-  const runSingleFrame = async (inputUrl: string, sec: number, outFile: string, passHttpHeaders: boolean) => {
-    const args: string[] = ['-loglevel', 'error', '-y'];
-    if (passHttpHeaders && /^https?:\/\//i.test(inputUrl) && !inputUrl.startsWith('http://127.0.0.1')) {
-      args.push(
-        '-user_agent',
-        streamUa,
-        '-headers',
-        'Origin: https://www.youtube.com\r\nReferer: https://www.youtube.com/\r\n'
-      );
-    }
-    args.push(
-      '-ss',
-      String(sec),
-      '-i',
-      inputUrl,
-      '-frames:v',
-      '1',
-      '-vf',
-      'scale=640:-2,crop=iw:trunc(ih*0.35/2)*2:0:ih-trunc(ih*0.35/2)*2',
-      '-q:v',
-      '4',
-      outFile
-    );
-    await execFileAsync(ffmpegBin, args, { timeout: 15000 });
-  };
-
   try {
     const timestamps: number[] = [];
     for (let t = winStart; t < winEnd; t += stepSec) {
@@ -2403,7 +2041,26 @@ async function extractFfmpegFramesForWindow(
       const outFile = path.resolve(tmpDir, `frame_${i}.jpg`);
       if (!outFile.startsWith(tmpDir + path.sep)) continue;
       try {
-        await runSingleFrame(activeInputUrl, sec, outFile, !usingRelay && !isLocalOrFile);
+        await execFileAsync(
+          ffmpegBin,
+          [
+            '-loglevel',
+            'error',
+            '-y',
+            '-ss',
+            String(sec),
+            '-i',
+            streamUrl,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=640:-2,crop=iw:trunc(ih*0.35/2)*2:0:ih-trunc(ih*0.35/2)*2',
+            '-q:v',
+            '4',
+            outFile,
+          ],
+          { timeout: 15000 }
+        );
         const buf = await fs.readFile(outFile);
         if (buf.length > 0) {
           frames.push({ sec, base64: buf.toString('base64') });
@@ -2413,44 +2070,14 @@ async function extractFfmpegFramesForWindow(
           cachedFfmpegBinary = null;
           throw new Error('FFMPEG_NOT_AVAILABLE');
         }
-        const detail = formatExecErr(err);
-        if (detail) lastFfmpegError = detail;
-
-        // If direct ffmpeg fails on frame 0 over HTTPS (e.g. TLS/IPv6/CDN header mismatch), retry via Node fetch relay
-        if (frames.length === 0 && !usingRelay && /^https:\/\//i.test(streamUrl)) {
-          try {
-            let dispatcher: any = undefined;
-            const proxyUrl = (process.env.YOUTUBE_PROXY_URL || '').trim();
-            if (proxyUrl) {
-              const undiciMod: any = await import('undici');
-              if (undiciMod?.ProxyAgent) dispatcher = new undiciMod.ProxyAgent(proxyUrl);
-            }
-            relay = await startStreamRelayProxy(streamUrl, streamUa, dispatcher);
-            activeInputUrl = relay.localUrl;
-            usingRelay = true;
-            await runSingleFrame(activeInputUrl, sec, outFile, false);
-            const buf = await fs.readFile(outFile);
-            if (buf.length > 0) {
-              frames.push({ sec, base64: buf.toString('base64') });
-              continue;
-            }
-          } catch (relayErr: any) {
-            const rDetail = formatExecErr(relayErr);
-            if (rDetail) lastFfmpegError = `relay: ${rDetail}`;
-          }
-        }
-
         // Skip unreadable timestamp (e.g. past actual video end)
         if (frames.length === 0 && i >= 2) break;
       }
     }
   } finally {
-    if (relay) {
-      await relay.close().catch(() => {});
-    }
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
-  return { frames, errorDetail: lastFfmpegError || undefined };
+  return frames;
 }
 
 function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
@@ -2598,9 +2225,7 @@ export async function detectVideoFrameAds(options: {
       err.needs_youtube_auth = true;
       throw err;
     }
-    const streamCandidates =
-      streamResolution.urls.length > 0 ? streamResolution.urls : [streamResolution.url];
-    let activeStreamUrl = streamCandidates[0];
+    const streamUrl = streamResolution.url;
 
     const FRAME_STEP_SEC = 30;
     const WINDOW_SEC = 900; // 15-minute slices (~30 bottom-strip frames per OpenAI request)
@@ -2688,38 +2313,17 @@ REGLAS ESTRICTAS:
       if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
       const { start: winStart, end: winEnd, idx: wIdx } = win;
 
-      let extractRes = await extractFfmpegFramesForWindow(
-        activeStreamUrl,
+      const frames = await extractFfmpegFramesForWindow(
+        streamUrl,
         winStart,
         winEnd,
         FRAME_STEP_SEC,
         signal
       );
 
-      if (extractRes.frames.length === 0 && wIdx === 0 && streamCandidates.length > 1) {
-        for (const fallbackUrl of streamCandidates.slice(1)) {
-          const retryRes = await extractFfmpegFramesForWindow(
-            fallbackUrl,
-            winStart,
-            winEnd,
-            FRAME_STEP_SEC,
-            signal
-          );
-          if (retryRes.frames.length > 0) {
-            activeStreamUrl = fallbackUrl;
-            extractRes = retryRes;
-            break;
-          }
-          if (retryRes.errorDetail) extractRes.errorDetail = retryRes.errorDetail;
-        }
-      }
-
-      const frames = extractRes.frames;
       if (frames.length === 0) {
         if (wIdx === 0) {
-          lastErrorMessage = extractRes.errorDetail
-            ? `ffmpeg no pudo extraer frames (${extractRes.errorDetail}).`
-            : 'ffmpeg no pudo extraer ningún frame válido del stream.';
+          lastErrorMessage = 'ffmpeg no pudo extraer ningún frame válido del stream.';
         }
         return false;
       }

@@ -464,12 +464,12 @@ export const SuperchatsRankingPage: React.FC<SuperchatsRankingPageProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredChannels.map((channelItem, idx) => {
+                {filteredChannels.map((channelItem) => {
                   const percentage = Math.round((channelItem.total_ars / maxChannelArs) * 100);
 
                   return (
                     <div
-                      key={`${channelItem.channel_id || 'ch'}-${channelItem.channel || ''}-${idx}`}
+                      key={channelItem.channel_id}
                       className="bg-white hover:bg-amber-50/20 rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-2xs hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
                     >
                       {/* Left: Rank, Avatar, Name */}

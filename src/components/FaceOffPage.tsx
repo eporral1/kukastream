@@ -490,9 +490,9 @@ export const FaceOffPage: React.FC<FaceOffPageProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    {filteredChannelsA.map((ch, idx) => (
+                    {filteredChannelsA.map((ch) => (
                       <button
-                        key={`${ch.channel_id || 'ch'}-${ch.channel || ''}-${idx}`}
+                        key={ch.channel_id || ch.channel}
                         onClick={() => {
                           setSelectedIdA(ch.channel || ch.channel_id);
                           setOpenDropdownA(false);
@@ -700,9 +700,9 @@ export const FaceOffPage: React.FC<FaceOffPageProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    {filteredChannelsB.map((ch, idx) => (
+                    {filteredChannelsB.map((ch) => (
                       <button
-                        key={`${ch.channel_id || 'ch'}-${ch.channel || ''}-${idx}`}
+                        key={ch.channel_id || ch.channel}
                         onClick={() => {
                           setSelectedIdB(ch.channel || ch.channel_id);
                           setOpenDropdownB(false);
