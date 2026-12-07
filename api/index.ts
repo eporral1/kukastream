@@ -1,38 +1,24 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import brandsHandler from '../src/api/brands.ts';
-import channelHandler from '../src/api/channel.ts';
-import channelsHandler from '../src/api/channels.ts';
-import commentsQueryHandler from '../src/api/comments-query.ts';
-import commentsHandler from '../src/api/comments.ts';
-import contactHandler from '../src/api/contact.ts';
-import detectAdsHandler from '../src/api/detect-ads.ts';
-import generateCaptionsHandler from '../src/api/generate-captions.ts';
-import liveHandler from '../src/api/live.ts';
-import statusHandler from '../src/api/status.ts';
-import streamsHandler from '../src/api/streams.ts';
-import superchatsRankingHandler from '../src/api/superchats-ranking.ts';
-import topCommentatorsHandler from '../src/api/top-commentators.ts';
-import uniqueCommentatorsHandler from '../src/api/unique-commentators.ts';
-import videoCaptionsHandler from '../src/api/video-captions.ts';
 
 type ApiHandler = (req: VercelRequest, res: VercelResponse) => Promise<any> | any;
+type HandlerLoader = () => Promise<{ default: ApiHandler }>;
 
-const HANDLERS: Record<string, ApiHandler> = {
-  brands: brandsHandler,
-  channel: channelHandler,
-  channels: channelsHandler,
-  'comments-query': commentsQueryHandler,
-  comments: commentsHandler,
-  contact: contactHandler,
-  'detect-ads': detectAdsHandler,
-  'generate-captions': generateCaptionsHandler,
-  live: liveHandler,
-  status: statusHandler,
-  streams: streamsHandler,
-  'superchats-ranking': superchatsRankingHandler,
-  'top-commentators': topCommentatorsHandler,
-  'unique-commentators': uniqueCommentatorsHandler,
-  'video-captions': videoCaptionsHandler,
+const HANDLERS: Record<string, HandlerLoader> = {
+  brands: () => import('../src/api/brands.ts'),
+  channel: () => import('../src/api/channel.ts'),
+  channels: () => import('../src/api/channels.ts'),
+  'comments-query': () => import('../src/api/comments-query.ts'),
+  comments: () => import('../src/api/comments.ts'),
+  contact: () => import('../src/api/contact.ts'),
+  'detect-ads': () => import('../src/api/detect-ads.ts'),
+  'generate-captions': () => import('../src/api/generate-captions.ts'),
+  live: () => import('../src/api/live.ts'),
+  status: () => import('../src/api/status.ts'),
+  streams: () => import('../src/api/streams.ts'),
+  'superchats-ranking': () => import('../src/api/superchats-ranking.ts'),
+  'top-commentators': () => import('../src/api/top-commentators.ts'),
+  'unique-commentators': () => import('../src/api/unique-commentators.ts'),
+  'video-captions': () => import('../src/api/video-captions.ts'),
 };
 
 function resolveEndpoint(req: VercelRequest): string {
@@ -75,13 +61,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     delete req.query.__endpoint;
   }
 
-  const target = HANDLERS[endpoint];
-  if (!target) {
+  const loadTarget = HANDLERS[endpoint];
+  if (!loadTarget) {
     return res.status(404).json({
       success: false,
       error: `API endpoint '${endpoint}' not found`,
     });
   }
 
-  return target(req, res);
+  try {
+    const mod = await loadTarget();
+    const target = mod?.default;
+    if (typeof target !== 'function') {
+      return res.status(500).json({
+        success: false,
+        error: `Handler inválido para '${endpoint}'.`,
+      });
+    }
+    return await target(req, res);
+  } catch (err: any) {
+    console.error(`[api/index] Endpoint '${endpoint}' failed:`, err);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || `Error interno en /api/${endpoint}`,
+      });
+    }
+  }
 }

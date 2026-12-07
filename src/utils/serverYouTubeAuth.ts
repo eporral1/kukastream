@@ -1,10 +1,7 @@
 import crypto from 'crypto';
 import vm from 'vm';
 import { Innertube, ClientType, Platform } from 'youtubei.js';
-import { BotGuardClient } from 'bgutils-js/botguard';
-import { WebPoMinter } from 'bgutils-js/webpo';
-import { buildURL, getHeaders } from 'bgutils-js/utils';
-import { JSDOM } from 'jsdom';
+import type { WebPoMinter as WebPoMinterType } from 'bgutils-js/webpo';
 import { getPool, executeQuery } from './serverDb.ts';
 
 let youtubeJsEvalConfigured = false;
@@ -668,13 +665,13 @@ export function buildYouTubeJsOAuth2Tokens(stored: StoredOAuthTokens): OAuth2Tok
 }
 
 let cachedMinterState: {
-  minter: WebPoMinter;
+  minter: WebPoMinterType;
   visitorData: string;
   expiresAt: number;
 } | null = null;
-let minterInitPromise: Promise<{ minter: WebPoMinter; visitorData: string } | null> | null = null;
+let minterInitPromise: Promise<{ minter: WebPoMinterType; visitorData: string } | null> | null = null;
 
-async function getOrCreateWebPoMinter(): Promise<{ minter: WebPoMinter; visitorData: string } | null> {
+async function getOrCreateWebPoMinter(): Promise<{ minter: WebPoMinterType; visitorData: string } | null> {
   if (cachedMinterState && Date.now() < cachedMinterState.expiresAt) {
     return { minter: cachedMinterState.minter, visitorData: cachedMinterState.visitorData };
   }
@@ -682,6 +679,13 @@ async function getOrCreateWebPoMinter(): Promise<{ minter: WebPoMinter; visitorD
 
   minterInitPromise = (async () => {
     try {
+      const [{ JSDOM }, { BotGuardClient }, { WebPoMinter }, { buildURL, getHeaders }] = await Promise.all([
+        import('jsdom'),
+        import('bgutils-js/botguard'),
+        import('bgutils-js/webpo'),
+        import('bgutils-js/utils'),
+      ]);
+
       const proxyFetch = await createYouTubeProxyFetch();
       const yt0 = await Innertube.create({
         retrieve_player: false,

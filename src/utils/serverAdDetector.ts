@@ -7,7 +7,6 @@ import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
 import { promisify } from 'util';
-import ffmpegStaticPath from 'ffmpeg-static';
 import { Innertube, ClientType } from 'youtubei.js';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
@@ -2256,11 +2255,18 @@ async function resolveFfmpegBinary(): Promise<string> {
     }
   }
 
+  let ffmpegStaticPath: any = null;
+  try {
+    ffmpegStaticPath = await import('ffmpeg-static');
+  } catch {
+    ffmpegStaticPath = null;
+  }
+
   const rawStatic =
     typeof ffmpegStaticPath === 'string'
       ? ffmpegStaticPath
-      : (ffmpegStaticPath as any)?.default && typeof (ffmpegStaticPath as any).default === 'string'
-        ? String((ffmpegStaticPath as any).default)
+      : ffmpegStaticPath?.default && typeof ffmpegStaticPath.default === 'string'
+        ? String(ffmpegStaticPath.default)
         : '';
 
   const fileCandidates = [
