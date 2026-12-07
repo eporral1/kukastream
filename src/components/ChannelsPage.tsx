@@ -2,11 +2,12 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Channel } from '../types';
 import { formatNumber, formatSubs } from '../data/mockData';
 import { ChannelCommentsModal } from './ChannelCommentsModal';
-import { Search, ExternalLink, BarChart2, Radio, Heart, MessageSquare, DollarSign, Sparkles } from 'lucide-react';
+import { Search, ExternalLink, BarChart2, Radio, Heart, MessageSquare, DollarSign, Sparkles, Youtube } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { calculateChannelEngagement } from '../utils/engagement';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
+import { YouTubeSignInModal } from './YouTubeSignInModal';
 
 interface ChannelsPageProps {
   channels?: Channel[];
@@ -35,6 +36,8 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
   const [filterSuperchatsOnly, setFilterSuperchatsOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<ChannelSortOption>('viewers');
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+  const [showYouTubeModal, setShowYouTubeModal] = useState<boolean>(false);
+  const [ytConnected, setYtConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
     const syncToken = () => setIsAdminMode(hasChannelAdminToken());
@@ -42,6 +45,18 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
     window.addEventListener('popstate', syncToken);
     return () => window.removeEventListener('popstate', syncToken);
   }, []);
+
+  useEffect(() => {
+    if (!isAdminMode) return;
+    fetch('/api/detect-ads?action=youtube_auth_status', {
+      headers: { 'X-App-Client': 'streamingargy' },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success) setYtConnected(Boolean(d.connected));
+      })
+      .catch(() => {});
+  }, [isAdminMode]);
 
   const fetchChannels = useCallback(
     async (sort: ChannelSortOption, adminMode: boolean) => {
@@ -224,7 +239,22 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
               : 'Últimos 7 días hábiles'}
           </span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {isAdminMode && (
+              <button
+                type="button"
+                onClick={() => setShowYouTubeModal(true)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                  ytConnected
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                }`}
+                title="Configurar sesión de YouTube para análisis de frames y subtítulos"
+              >
+                <Youtube className="w-3.5 h-3.5" />
+                <span>{ytConnected ? 'YouTube ✓' : 'Conectar YouTube'}</span>
+              </button>
+            )}
             <label htmlFor="channels-sort-select" className="text-xs font-semibold text-gray-600 shrink-0">
               Ordenar por:
             </label>
@@ -518,6 +548,14 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
           channel={selectedCommentsChannel}
           isOpen={!!selectedCommentsChannel}
           onClose={() => setSelectedCommentsChannel(null)}
+        />
+      )}
+
+      {isAdminMode && (
+        <YouTubeSignInModal
+          isOpen={showYouTubeModal}
+          onClose={() => setShowYouTubeModal(false)}
+          onAuthChanged={(st) => setYtConnected(st.connected)}
         />
       )}
     </div>

@@ -28,7 +28,15 @@ import {
   shiftAllAdsTimestamps,
   deleteSingleAd,
   deleteVideoAdsCache,
+  testYouTubeStreamAccess,
 } from './src/utils/serverAdDetector.ts';
+import {
+  getYouTubeAuthStatus,
+  startYouTubeDeviceAuth,
+  pollYouTubeDeviceAuth,
+  saveYouTubeCookies,
+  disconnectYouTubeAuth,
+} from './src/utils/serverYouTubeAuth.ts';
 import {
   listMeasuredBrandStreams,
   getBrandStreamDetail,
@@ -3972,6 +3980,89 @@ const detectAdsHandler = async (req: Request, res: Response) => {
     req.method === 'POST' || req.method === 'PATCH'
       ? (req.body || {})
       : { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+
+  const ytAuthAction = String(sourceParams.action || '').trim();
+  if (ytAuthAction.startsWith('youtube_auth_')) {
+    const providedToken = String(
+      sourceParams.admin_token ||
+        sourceParams.token ||
+        req.headers['x-admin-token'] ||
+        ''
+    ).trim();
+
+    if (ytAuthAction === 'youtube_auth_status') {
+      try {
+        const status = await getYouTubeAuthStatus();
+        res.json({ success: true, ...status });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err?.message || 'Error leyendo estado de YouTube.' });
+      }
+      return;
+    }
+
+    if (providedToken !== '31415927') {
+      res.status(403).json({
+        success: false,
+        error: 'Se requiere token de administrador (?token=...) para modificar la sesión de YouTube.',
+      });
+      return;
+    }
+
+    try {
+      if (ytAuthAction === 'youtube_auth_start') {
+        const started = await startYouTubeDeviceAuth();
+        res.json({ success: true, ...started });
+        return;
+      }
+      if (ytAuthAction === 'youtube_auth_poll') {
+        const deviceCode = String(sourceParams.device_code || '').trim();
+        if (!deviceCode) {
+          res.status(400).json({ success: false, error: 'device_code requerido.' });
+          return;
+        }
+        const pollRes = await pollYouTubeDeviceAuth(deviceCode);
+        res.json({ success: true, ...pollRes });
+        return;
+      }
+      if (ytAuthAction === 'youtube_auth_cookies') {
+        const rawCookies = String(sourceParams.cookies || '').trim();
+        const saved = await saveYouTubeCookies(rawCookies);
+        const testRes = await testYouTubeStreamAccess(String(sourceParams.video_id || '').trim() || undefined);
+        const status = await getYouTubeAuthStatus();
+        res.json({
+          success: true,
+          cookies_count: saved.parsed.count,
+          cookies_format: saved.parsed.format,
+          has_sapisid: saved.hasSapisid,
+          test_result: testRes,
+          auth: status,
+        });
+        return;
+      }
+      if (ytAuthAction === 'youtube_auth_test') {
+        const testRes = await testYouTubeStreamAccess(String(sourceParams.video_id || '').trim() || undefined);
+        const status = await getYouTubeAuthStatus();
+        res.json({ success: true, test_result: testRes, auth: status });
+        return;
+      }
+      if (ytAuthAction === 'youtube_auth_disconnect') {
+        const target =
+          sourceParams.target === 'oauth' || sourceParams.target === 'cookies'
+            ? sourceParams.target
+            : 'all';
+        const status = await disconnectYouTubeAuth(target);
+        res.json({ success: true, auth: status });
+        return;
+      }
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || 'Error en la autenticación de YouTube.',
+      });
+      return;
+    }
+  }
+
   const videoId = String(sourceParams.video_id || '').trim();
   if (!videoId) {
     res.status(400).json({ success: false, error: 'video_id is required.' });
@@ -4206,6 +4297,7 @@ const detectAdsHandler = async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       error: err.message || 'Error al analizar anuncios en los subtítulos del video.',
+      ...(err?.needs_youtube_auth ? { needs_youtube_auth: true } : {}),
     });
   }
 };

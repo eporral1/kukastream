@@ -17,9 +17,11 @@ import {
   Square,
   ScanSearch,
   Film,
+  Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { formatNumber } from '../data/mockData';
+import { YouTubeSignInModal } from './YouTubeSignInModal';
 
 function estimateTwoLineBrandCount(
   brandCounts: Array<[string, number]>,
@@ -257,8 +259,12 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   const [editingBrandValue, setEditingBrandValue] = useState<string>('');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
   const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
+  const [showYouTubeAuthModal, setShowYouTubeAuthModal] = useState<boolean>(false);
   const isDark = variant === 'dark';
   const isScrollableLight = !isDark && (scrollableSidePanel || scrollableStandalone);
+  const needsYouTubeAuthHint = Boolean(
+    error && /youtube|iniciar sesión|bot|stream|cookies|YOUTUBE_PROXY_URL/i.test(error)
+  );
 
   useEffect(() => {
     setShowAllBrandTags(false);
@@ -469,48 +475,65 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
   // Error state (full screen only when no existing ads analysis is loaded)
   if (error && !analysis) {
     return (
-      <div
-        className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-          isDark
-            ? 'bg-gray-950 border-t border-white/10 text-rose-200'
-            : 'bg-rose-50/60 border border-rose-200 rounded-xl m-4 text-rose-800'
-        }`}
-      >
-        <div className="flex items-start gap-2.5 text-xs sm:text-sm">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
-          <span>{error}</span>
-        </div>
-        {!hideReanalyze && (
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onAnalyze(true)}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                isDark
-                  ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700'
-                  : 'bg-white hover:bg-rose-100 text-rose-700 border border-rose-300'
-              }`}
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Reintentar</span>
-            </button>
-            {onAnalyzeFrames && (
+      <>
+        <div
+          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isDark
+              ? 'bg-gray-950 border-t border-white/10 text-rose-200'
+              : 'bg-rose-50/60 border border-rose-200 rounded-xl m-4 text-rose-800'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 text-xs sm:text-sm">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+            <span>{error}</span>
+          </div>
+          {!hideReanalyze && (
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {needsYouTubeAuthHint && (
+                <button
+                  type="button"
+                  onClick={() => setShowYouTubeAuthModal(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer transition-colors bg-red-600 hover:bg-red-700 text-white"
+                >
+                  <Youtube className="w-3.5 h-3.5" />
+                  <span>Conectar YouTube</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onAnalyzeFrames}
+                onClick={() => onAnalyze(true)}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
                   isDark
-                    ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40'
-                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300'
+                    ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700'
+                    : 'bg-white hover:bg-rose-100 text-rose-700 border border-rose-300'
                 }`}
               >
-                <ScanSearch className="w-3.5 h-3.5" />
-                <span>Analizar frames</span>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reintentar</span>
               </button>
-            )}
-          </div>
-        )}
-      </div>
+              {onAnalyzeFrames && (
+                <button
+                  type="button"
+                  onClick={onAnalyzeFrames}
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                    isDark
+                      ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40'
+                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300'
+                  }`}
+                >
+                  <ScanSearch className="w-3.5 h-3.5" />
+                  <span>Analizar frames</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <YouTubeSignInModal
+          isOpen={showYouTubeAuthModal}
+          onClose={() => setShowYouTubeAuthModal(false)}
+          testVideoId={videoId}
+        />
+      </>
     );
   }
 
@@ -969,14 +992,26 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
 
       {!frameAnalyzing && error && (
         <div
-          className={`px-3.5 py-2 flex items-center gap-2 text-xs shrink-0 ${
+          className={`px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
             isDark
               ? 'bg-rose-950/60 border-b border-rose-400/20 text-rose-200'
               : 'mt-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800'
           }`}
         >
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
-          <span>{error}</span>
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
+            <span>{error}</span>
+          </div>
+          {!hideReanalyze && needsYouTubeAuthHint && (
+            <button
+              type="button"
+              onClick={() => setShowYouTubeAuthModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer shrink-0"
+            >
+              <Youtube className="w-3 h-3" />
+              <span>Conectar YouTube</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1619,6 +1654,11 @@ export const VideoAdsPanel: React.FC<VideoAdsPanelProps> = ({
           })}
         </div>
       )}
+      <YouTubeSignInModal
+        isOpen={showYouTubeAuthModal}
+        onClose={() => setShowYouTubeAuthModal(false)}
+        testVideoId={videoId}
+      />
     </div>
   );
 };

@@ -5,8 +5,18 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import { Innertube, ClientType } from 'youtubei.js';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
+import {
+  getStoredYouTubeOAuthTokens,
+  buildYouTubeJsOAuth2Tokens,
+  saveYouTubeOAuthTokens,
+  getEffectiveYouTubeCookies,
+  buildYouTubeAuthHeaders,
+  createYouTubeProxyFetch,
+  DESKTOP_CHROME_UA,
+} from './serverYouTubeAuth.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -1651,9 +1661,87 @@ async function resolveVideoDurationSec(
   return Math.max(120, Math.min(14400, maxSec));
 }
 
-async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<string | null> {
+function pickBestDirectUrlFromRawFormats(data: any): string | null {
+  const formats: any[] = [
+    ...(data?.streamingData?.formats || []),
+    ...(data?.streamingData?.adaptiveFormats || []),
+  ].filter((f) => f?.url && String(f?.mimeType || '').startsWith('video/'));
+
+  if (formats.length > 0) {
+    // Prefer 480p or 720p MP4 so bottom-strip banner text stays crisp yet fast to sample
+    formats.sort((a, b) => {
+      const score = (f: any) => {
+        const h = Number(f.height || 0);
+        const mp4 = String(f.mimeType || '').includes('mp4') ? 1000 : 0;
+        if (h >= 480 && h <= 720) return mp4 + 500 + h;
+        if (h > 720) return mp4 + 200;
+        return mp4 + h;
+      };
+      return score(b) - score(a);
+    });
+    return String(formats[0].url);
+  }
+  if (data?.streamingData?.hlsManifestUrl) {
+    return String(data.streamingData.hlsManifestUrl);
+  }
+  return null;
+}
+
+async function pickDecipheredUrlFromYouTubeJsInfo(
+  yt: Innertube,
+  info: any
+): Promise<string | null> {
+  if (info?.streaming_data?.hls_manifest_url) {
+    // Prefer progressive/adaptive mp4 when directly available for fast ffmpeg -ss seeking; fallback to HLS
+  }
+
+  const allFormats: any[] = [
+    ...(info?.streaming_data?.formats || []),
+    ...(info?.streaming_data?.adaptive_formats || []),
+  ].filter((f) => f?.has_video && (f?.url || f?.signature_cipher || f?.cipher));
+
+  if (allFormats.length > 0) {
+    allFormats.sort((a, b) => {
+      const score = (f: any) => {
+        const h = Number(f.height || 0);
+        const mp4 = String(f.mime_type || '').includes('mp4') ? 1000 : 0;
+        const hasAudio = f.has_audio ? 200 : 0;
+        if (h >= 480 && h <= 720) return mp4 + hasAudio + 500 + h;
+        if (h > 720) return mp4 + hasAudio + 200;
+        return mp4 + hasAudio + h;
+      };
+      return score(b) - score(a);
+    });
+
+    for (const fmt of allFormats.slice(0, 4)) {
+      try {
+        const dec = yt.session?.player ? await fmt.decipher(yt.session.player) : fmt.url;
+        if (dec && /^https?:\/\//i.test(String(dec))) {
+          return String(dec);
+        }
+      } catch {
+        if (fmt.url && /^https?:\/\//i.test(String(fmt.url))) {
+          return String(fmt.url);
+        }
+      }
+    }
+  }
+
+  if (info?.streaming_data?.hls_manifest_url) {
+    return String(info.streaming_data.hls_manifest_url);
+  }
+  return null;
+}
+
+async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
+  url: string | null;
+  diagnostics: string[];
+  needsAuth: boolean;
+}> {
+  const diagnostics: string[] = [];
+  let sawLoginRequired = false;
   let dispatcher: any = undefined;
-  const proxyUrl = process.env.YOUTUBE_PROXY_URL;
+  const proxyUrl = (process.env.YOUTUBE_PROXY_URL || '').trim();
   if (proxyUrl) {
     try {
       const undiciMod: any = await import('undici');
@@ -1664,7 +1752,119 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<stri
       // ignore
     }
   }
+  const proxyFetch = await createYouTubeProxyFetch();
 
+  // 1) Try stored YouTube OAuth2 (TV Device Sign-In)
+  try {
+    const oauthTokens = await getStoredYouTubeOAuthTokens();
+    if (oauthTokens) {
+      for (const ct of [ClientType.TV, ClientType.TV_SIMPLY]) {
+        try {
+          const yt = await Innertube.create({
+            retrieve_player: true,
+            generate_session_locally: true,
+            client_type: ct,
+            ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
+          });
+          yt.session.on('update-credentials', (ev: any) => {
+            if (ev?.credentials?.access_token && ev?.credentials?.refresh_token) {
+              saveYouTubeOAuthTokens({
+                ...oauthTokens,
+                access_token: String(ev.credentials.access_token),
+                expiry_date: String(ev.credentials.expiry_date || oauthTokens.expiry_date),
+              }).catch(() => {});
+            }
+          });
+          await yt.session.signIn(buildYouTubeJsOAuth2Tokens(oauthTokens));
+          const info = await yt.getBasicInfo(videoId);
+          const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
+          const reason = String(info?.playability_status?.reason || '').trim();
+          const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info);
+          if (picked) {
+            return { url: picked, diagnostics: [...diagnostics, `${ct}(OAuth): OK`], needsAuth: false };
+          }
+          if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
+          diagnostics.push(`${ct}(OAuth): ${status}${reason ? ` - ${reason}` : ''}`);
+        } catch (err: any) {
+          diagnostics.push(`${ct}(OAuth): ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
+    }
+  } catch (err: any) {
+    diagnostics.push(`OAuth load error: ${String(err?.message || err).slice(0, 100)}`);
+  }
+
+  // 2) Try stored DB cookies or YOUTUBE_COOKIES env var
+  const cookiesRes = await getEffectiveYouTubeCookies();
+  if (cookiesRes.parsed) {
+    const parsedCookies = cookiesRes.parsed;
+    for (const ct of [ClientType.WEB, ClientType.MWEB, ClientType.TV]) {
+      try {
+        const yt = await Innertube.create({
+          retrieve_player: true,
+          generate_session_locally: true,
+          client_type: ct,
+          cookie: parsedCookies.cookieHeader,
+          ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
+        });
+        const info = await yt.getBasicInfo(videoId);
+        const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
+        const reason = String(info?.playability_status?.reason || '').trim();
+        const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info);
+        if (picked) {
+          return { url: picked, diagnostics: [...diagnostics, `${ct}(Cookies): OK`], needsAuth: false };
+        }
+        if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
+        diagnostics.push(`${ct}(Cookies): ${status}${reason ? ` - ${reason}` : ''}`);
+      } catch (err: any) {
+        diagnostics.push(`${ct}(Cookies): ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
+
+    // Raw authenticated WEB fallback (in case youtubei.js parser hits an unexpected node)
+    try {
+      const authHeaders = buildYouTubeAuthHeaders(parsedCookies, videoId);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), proxyUrl ? 8000 : 5000);
+      const opts: any = {
+        method: 'POST',
+        headers: {
+          ...authHeaders,
+          'Content-Type': 'application/json',
+          'X-YouTube-Client-Name': '1',
+          'X-YouTube-Client-Version': '2.20250201.00.00',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20250201.00.00',
+              hl: 'es',
+              gl: 'AR',
+            },
+          },
+          videoId,
+        }),
+        signal: ctrl.signal,
+      };
+      if (dispatcher) opts.dispatcher = dispatcher;
+      const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', opts);
+      clearTimeout(timer);
+      if (resp.ok) {
+        const data: any = await resp.json().catch(() => null);
+        const rawUrl = pickBestDirectUrlFromRawFormats(data);
+        if (rawUrl) {
+          return { url: rawUrl, diagnostics: [...diagnostics, 'WEB_RAW(Cookies): OK'], needsAuth: false };
+        }
+      }
+    } catch {
+      // ignore
+    }
+  } else if (cookiesRes.rawError) {
+    diagnostics.push(`Cookies: ${cookiesRes.rawError}`);
+  }
+
+  // 3) Unauthenticated InnerTube fallbacks (ANDROID / IOS / ANDROID_VR)
   const clients = [
     {
       clientName: 'ANDROID',
@@ -1707,35 +1907,41 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<stri
 
       const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', opts);
       clearTimeout(timer);
-      if (!resp.ok) continue;
+      if (!resp.ok) {
+        diagnostics.push(`${c.clientName}: HTTP ${resp.status}`);
+        continue;
+      }
       const data: any = await resp.json().catch(() => null);
-      const formats: any[] = [
-        ...(data?.streamingData?.formats || []),
-        ...(data?.streamingData?.adaptiveFormats || []),
-      ].filter((f) => f?.url && String(f?.mimeType || '').startsWith('video/'));
-
-      if (formats.length > 0) {
-        // Prefer 480p or 720p MP4 so bottom-strip banner text stays crisp yet fast to sample
-        formats.sort((a, b) => {
-          const score = (f: any) => {
-            const h = Number(f.height || 0);
-            const mp4 = String(f.mimeType || '').includes('mp4') ? 1000 : 0;
-            if (h >= 480 && h <= 720) return mp4 + 500 + h;
-            if (h > 720) return mp4 + 200;
-            return mp4 + h;
-          };
-          return score(b) - score(a);
-        });
-        return String(formats[0].url);
+      const rawUrl = pickBestDirectUrlFromRawFormats(data);
+      if (rawUrl) {
+        return { url: rawUrl, diagnostics: [...diagnostics, `${c.clientName}: OK`], needsAuth: false };
       }
-      if (data?.streamingData?.hlsManifestUrl) {
-        return String(data.streamingData.hlsManifestUrl);
-      }
-    } catch {
-      // try next client
+      const status = String(data?.playabilityStatus?.status || 'UNKNOWN').toUpperCase();
+      const reason = String(data?.playabilityStatus?.reason || '').trim();
+      if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
+      diagnostics.push(`${c.clientName}: ${status}${reason ? ` (${reason})` : ''}`);
+    } catch (err: any) {
+      diagnostics.push(`${c.clientName}: ${err?.name === 'AbortError' ? 'timeout' : String(err?.message || err).slice(0, 80)}`);
     }
   }
-  return null;
+
+  return { url: null, diagnostics, needsAuth: sawLoginRequired };
+}
+
+export async function testYouTubeStreamAccess(videoId = '79pxuu-OGL8'): Promise<{
+  ok: boolean;
+  video_id: string;
+  diagnostics: string[];
+  needs_auth: boolean;
+}> {
+  const safeId = /^[A-Za-z0-9_-]{6,32}$/.test(videoId) ? videoId : '79pxuu-OGL8';
+  const res = await resolveDirectStreamUrlViaInnerTube(safeId);
+  return {
+    ok: Boolean(res.url),
+    video_id: safeId,
+    diagnostics: res.diagnostics,
+    needs_auth: res.needsAuth,
+  };
 }
 
 /**
@@ -1935,12 +2141,18 @@ export async function detectVideoFrameAds(options: {
         ? Math.min(totalDurationSec, Math.ceil(scan_end_sec))
         : totalDurationSec;
 
-    const streamUrl = await resolveDirectStreamUrlViaInnerTube(video_id);
-    if (!streamUrl) {
-      throw new Error(
-        'No se pudo obtener la URL directa del stream de YouTube para extraer frames (verificá YOUTUBE_PROXY_URL si el servidor está bloqueado).'
+    const streamResolution = await resolveDirectStreamUrlViaInnerTube(video_id);
+    if (!streamResolution.url) {
+      const diagSummary = streamResolution.diagnostics.slice(-3).join(' | ');
+      const err: any = new Error(
+        streamResolution.needsAuth
+          ? `YouTube pidió iniciar sesión para confirmar que no sos un bot. Conectá tu cuenta de YouTube con el botón "Conectar YouTube" o configurá YOUTUBE_PROXY_URL.${diagSummary ? ` (${diagSummary})` : ''}`
+          : `No se pudo obtener la URL directa del stream de YouTube para extraer frames. Probá conectando tu cuenta de YouTube o configurando YOUTUBE_PROXY_URL.${diagSummary ? ` (${diagSummary})` : ''}`
       );
+      err.needs_youtube_auth = true;
+      throw err;
     }
+    const streamUrl = streamResolution.url;
 
     const FRAME_STEP_SEC = 30;
     const WINDOW_SEC = 900; // 15-minute slices (~30 bottom-strip frames per OpenAI request)

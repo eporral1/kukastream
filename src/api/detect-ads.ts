@@ -10,12 +10,20 @@ import {
   shiftAllAdsTimestamps,
   deleteSingleAd,
   deleteVideoAdsCache,
+  testYouTubeStreamAccess,
 } from '../utils/serverAdDetector.ts';
+import {
+  getYouTubeAuthStatus,
+  startYouTubeDeviceAuth,
+  pollYouTubeDeviceAuth,
+  saveYouTubeCookies,
+  disconnectYouTubeAuth,
+} from '../utils/serverYouTubeAuth.ts';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-App-Client');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-App-Client, X-Admin-Token');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -36,6 +44,83 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     req.method === 'POST' || req.method === 'PATCH'
       ? (req.body || {})
       : { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+
+  const ytAuthAction = String(sourceParams.action || '').trim();
+  if (ytAuthAction.startsWith('youtube_auth_')) {
+    const providedToken = String(
+      sourceParams.admin_token ||
+        sourceParams.token ||
+        req.headers['x-admin-token'] ||
+        ''
+    ).trim();
+
+    if (ytAuthAction === 'youtube_auth_status') {
+      try {
+        const status = await getYouTubeAuthStatus();
+        return res.status(200).json({ success: true, ...status });
+      } catch (err: any) {
+        return res.status(500).json({
+          success: false,
+          error: err?.message || 'Error leyendo estado de YouTube.',
+        });
+      }
+    }
+
+    if (providedToken !== '31415927') {
+      return res.status(403).json({
+        success: false,
+        error: 'Se requiere token de administrador (?token=...) para modificar la sesión de YouTube.',
+      });
+    }
+
+    try {
+      if (ytAuthAction === 'youtube_auth_start') {
+        const started = await startYouTubeDeviceAuth();
+        return res.status(200).json({ success: true, ...started });
+      }
+      if (ytAuthAction === 'youtube_auth_poll') {
+        const deviceCode = String(sourceParams.device_code || '').trim();
+        if (!deviceCode) {
+          return res.status(400).json({ success: false, error: 'device_code requerido.' });
+        }
+        const pollRes = await pollYouTubeDeviceAuth(deviceCode);
+        return res.status(200).json({ success: true, ...pollRes });
+      }
+      if (ytAuthAction === 'youtube_auth_cookies') {
+        const rawCookies = String(sourceParams.cookies || '').trim();
+        const saved = await saveYouTubeCookies(rawCookies);
+        const testRes = await testYouTubeStreamAccess(String(sourceParams.video_id || '').trim() || undefined);
+        const status = await getYouTubeAuthStatus();
+        return res.status(200).json({
+          success: true,
+          cookies_count: saved.parsed.count,
+          cookies_format: saved.parsed.format,
+          has_sapisid: saved.hasSapisid,
+          test_result: testRes,
+          auth: status,
+        });
+      }
+      if (ytAuthAction === 'youtube_auth_test') {
+        const testRes = await testYouTubeStreamAccess(String(sourceParams.video_id || '').trim() || undefined);
+        const status = await getYouTubeAuthStatus();
+        return res.status(200).json({ success: true, test_result: testRes, auth: status });
+      }
+      if (ytAuthAction === 'youtube_auth_disconnect') {
+        const target =
+          sourceParams.target === 'oauth' || sourceParams.target === 'cookies'
+            ? sourceParams.target
+            : 'all';
+        const status = await disconnectYouTubeAuth(target);
+        return res.status(200).json({ success: true, auth: status });
+      }
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Error en la autenticación de YouTube.',
+      });
+    }
+  }
+
   const videoId = String(sourceParams.video_id || '').trim();
   if (!videoId) {
     return res.status(400).json({
@@ -267,6 +352,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({
       success: false,
       error: err.message || 'Error al analizar anuncios en los subtítulos del video.',
+      ...(err?.needs_youtube_auth ? { needs_youtube_auth: true } : {}),
     });
   }
 }

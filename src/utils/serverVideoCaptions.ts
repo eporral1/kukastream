@@ -1,5 +1,9 @@
-import crypto from 'crypto';
 import { getPool, executeQuery } from './serverDb.ts';
+import {
+  DESKTOP_CHROME_UA,
+  getEffectiveYouTubeCookies,
+  buildYouTubeAuthHeaders,
+} from './serverYouTubeAuth.ts';
 
 export interface VideoCaptionWord {
   t: number; // absolute seconds from video start
@@ -243,174 +247,7 @@ function parseYouTubeXmlTimedText(rawXml: string): VideoCaptionCue[] {
   return cues.sort((a, b) => a.start - b.start);
 }
 
-const DESKTOP_CHROME_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
-
-interface ParsedYouTubeCookies {
-  cookieHeader: string;
-  cookiesMap: Map<string, string>;
-  format: 'header' | 'netscape' | 'json';
-  count: number;
-}
-
-function parseYouTubeCookiesInput(rawInput: string): ParsedYouTubeCookies | null {
-  let raw = String(rawInput || '').trim();
-  if (!raw) return null;
-
-  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
-    raw = raw.slice(1, -1).trim();
-  }
-  if (!raw) return null;
-
-  // Support optional base64-encoded cookie payload
-  if (!raw.includes('=') && !raw.includes('\t') && !raw.startsWith('[') && !raw.startsWith('{') && raw.length > 40) {
-    try {
-      const decoded = Buffer.from(raw, 'base64').toString('utf8').trim();
-      if (decoded.includes('=') || decoded.includes('\t') || decoded.startsWith('[')) {
-        raw = decoded;
-      }
-    } catch {
-      // keep raw
-    }
-  }
-
-  // Normalize literal escaped \n / \t if pasted from an escaped string
-  if (!raw.includes('\n') && raw.includes('\\n')) {
-    raw = raw.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
-  }
-  if (!raw.includes('\t') && raw.includes('\\t')) {
-    raw = raw.replace(/\\t/g, '\t');
-  }
-
-  const cookiesMap = new Map<string, string>();
-  let format: 'header' | 'netscape' | 'json' = 'header';
-
-  const isRelevantDomain = (domain: string) => {
-    const d = domain.toLowerCase().trim();
-    if (!d) return true;
-    return (
-      d.includes('youtube.com') ||
-      d.includes('google.com') ||
-      d.includes('youtu.be') ||
-      d.includes('ytimg.com')
-    );
-  };
-
-  if (raw.startsWith('[')) {
-    try {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) {
-        format = 'json';
-        for (const item of arr) {
-          const name = String(item?.name || '').trim();
-          const value = String(item?.value ?? '').trim();
-          const domain = String(item?.domain || '').trim();
-          if (!name || !isRelevantDomain(domain)) continue;
-          cookiesMap.set(name, value);
-        }
-      }
-    } catch {
-      // fall through
-    }
-  }
-
-  const looksLikeNetscape =
-    raw.includes('# Netscape') ||
-    raw.includes('#HttpOnly_') ||
-    /^[^\n]*\t[^\n]*\t/m.test(raw) ||
-    /(?:TRUE|FALSE)\s+\/[^\s]*\s+(?:TRUE|FALSE)\s+\d{8,}/i.test(raw);
-
-  if (cookiesMap.size === 0 && looksLikeNetscape) {
-    format = 'netscape';
-    // If pasted into a single-line Secret field that stripped newlines, recover row boundaries
-    // before known Netscape domain prefixes.
-    let normalized = raw.replace(/\r\n/g, '\n');
-    if (!normalized.includes('\n')) {
-      normalized = normalized
-        .replace(/(#HttpOnly_)/g, '\n$1')
-        .replace(/((?:\.[a-z0-9-]+|[a-z0-9.-]+\.)(?:youtube|google|youtu|ytimg)\.(?:com|be)\s+(?:TRUE|FALSE)\s+\/[^\s]*\s+(?:TRUE|FALSE)\s+\d+)/gi, '\n$1')
-        .replace(/\s+([a-z0-9.-]+\.[a-z]{2,}\s+(?:TRUE|FALSE)\s+\/[^\s]*\s+(?:TRUE|FALSE)\s+\d+)/gi, '\n$1');
-    }
-
-    const lines = normalized.split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      if (trimmed.startsWith('#') && !trimmed.startsWith('#HttpOnly_')) continue;
-      const cleanLine = trimmed.startsWith('#HttpOnly_') ? trimmed.slice('#HttpOnly_'.length) : trimmed;
-      const hasTabs = cleanLine.includes('\t');
-      const cols = hasTabs ? cleanLine.split('\t') : cleanLine.split(/\s+/);
-      if (cols.length >= 7) {
-        const domain = cols[0];
-        const name = String(cols[5] || '').trim();
-        const value = (hasTabs ? cols.slice(6).join('\t') : cols[6] || '').trim();
-        if (name && isRelevantDomain(domain)) {
-          cookiesMap.set(name, value);
-        }
-      }
-    }
-  }
-
-  if (cookiesMap.size === 0) {
-    format = 'header';
-    const stripped = raw.replace(/^cookie:\s*/i, '').replace(/[\r\n]+/g, '; ');
-    for (const part of stripped.split(';')) {
-      const idx = part.indexOf('=');
-      if (idx <= 0) continue;
-      const name = part.slice(0, idx).trim();
-      const value = part.slice(idx + 1).trim();
-      if (name) cookiesMap.set(name, value);
-    }
-  }
-
-  if (cookiesMap.size === 0) return null;
-
-  const cookieHeader = Array.from(cookiesMap.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
-
-  return {
-    cookieHeader,
-    cookiesMap,
-    format,
-    count: cookiesMap.size,
-  };
-}
-
-function buildYouTubeAuthHeaders(
-  parsed: ParsedYouTubeCookies,
-  videoId: string
-): Record<string, string> {
-  const origin = 'https://www.youtube.com';
-  const headers: Record<string, string> = {
-    Cookie: parsed.cookieHeader,
-    Origin: origin,
-    Referer: `${origin}/watch?v=${encodeURIComponent(videoId)}`,
-    'X-Origin': origin,
-    'X-Goog-AuthUser': '0',
-    'User-Agent': DESKTOP_CHROME_UA,
-  };
-
-  const ts = Math.floor(Date.now() / 1000);
-  const makeToken = (scheme: string, secret: string) => {
-    const hash = crypto.createHash('sha1').update(`${ts} ${secret} ${origin}`).digest('hex');
-    return `${scheme} ${ts}_${hash}`;
-  };
-
-  const authParts: string[] = [];
-  const sapisid = parsed.cookiesMap.get('SAPISID') || parsed.cookiesMap.get('__Secure-3PAPISID');
-  if (sapisid) authParts.push(makeToken('SAPISIDHASH', sapisid));
-  const sapisid1p = parsed.cookiesMap.get('__Secure-1PAPISID');
-  if (sapisid1p) authParts.push(makeToken('SAPISID1PHASH', sapisid1p));
-  const sapisid3p = parsed.cookiesMap.get('__Secure-3PAPISID') || sapisid;
-  if (sapisid3p) authParts.push(makeToken('SAPISID3PHASH', sapisid3p));
-
-  if (authParts.length > 0) {
-    headers.Authorization = authParts.join(' ');
-  }
-
-  return headers;
-}
+/* Cookie parsing and SAPISIDHASH helpers moved to ./serverYouTubeAuth.ts */
 
 function extractBalancedJsonObject(source: string, markerRegex: RegExp): any | null {
   const m = markerRegex.exec(source);
@@ -953,10 +790,10 @@ async function probeAndFetchNativeYouTubeCaptions(videoId: string): Promise<{
   let sawBlockedOrError = false;
   let sawTimedtextFailed = false;
 
-  const rawCookies = (process.env.YOUTUBE_COOKIES || '').trim();
-  const parsedCookies = rawCookies ? parseYouTubeCookiesInput(rawCookies) : null;
-  if (rawCookies && !parsedCookies) {
-    clientDetails.push('YOUTUBE_COOKIES: presente pero formato no reconocido (0 cookies)');
+  const cookiesResult = await getEffectiveYouTubeCookies();
+  const parsedCookies = cookiesResult.parsed;
+  if (cookiesResult.rawError && !parsedCookies) {
+    clientDetails.push(`YOUTUBE_COOKIES (${cookiesResult.source || 'config'}): ${cookiesResult.rawError}`);
   } else if (parsedCookies) {
     const hasSapisid = Boolean(
       parsedCookies.cookiesMap.get('SAPISID') || parsedCookies.cookiesMap.get('__Secure-3PAPISID')

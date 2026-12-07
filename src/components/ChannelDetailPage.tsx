@@ -9,13 +9,14 @@ import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds } from '../utils/dateFilter';
-import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2, BarChart3, LineChart, Clock } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2, BarChart3, LineChart, Clock, Youtube } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
 import { buildChannelFixedDescription } from '../utils/channelSeo';
 import { buildBrandStreamKey } from '../utils/brandStreamKey';
+import { YouTubeSignInModal } from './YouTubeSignInModal';
 
 interface ChannelDetailPageProps {
   channel: Channel;
@@ -96,6 +97,8 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const [stopAdsSeqMap, setStopAdsSeqMap] = useState<Record<string, number>>({});
   const [analyzeFramesSeqMap, setAnalyzeFramesSeqMap] = useState<Record<string, number>>({});
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+  const [showYouTubeAuthModal, setShowYouTubeAuthModal] = useState<boolean>(false);
+  const [ytConnected, setYtConnected] = useState<boolean | null>(null);
   const [isLoadingChannel, setIsLoadingChannel] = useState<boolean>(true);
   const [channelError, setChannelError] = useState<string | null>(null);
   const lastFetchedId = useRef<string | null>(null);
@@ -106,6 +109,18 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
     window.addEventListener('popstate', syncToken);
     return () => window.removeEventListener('popstate', syncToken);
   }, []);
+
+  useEffect(() => {
+    if (!isAdminMode) return;
+    fetch('/api/detect-ads?action=youtube_auth_status', {
+      headers: { 'X-App-Client': 'streamingargy' },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success) setYtConnected(Boolean(d.connected));
+      })
+      .catch(() => {});
+  }, [isAdminMode]);
 
   const toggleStreamVideo = React.useCallback((key: string) => {
     setOpenVideoMap((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -426,6 +441,21 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     <Swords className="w-3.5 h-3.5 text-indigo-500" />
                     <span>Duelo Face-Off</span>
                   </a>
+                  {isAdminMode && (
+                    <button
+                      type="button"
+                      onClick={() => setShowYouTubeAuthModal(true)}
+                      className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full transition-colors cursor-pointer border shadow-2xs ${
+                        ytConnected
+                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                      }`}
+                      title="Iniciar sesión / conectar cuenta de YouTube para análisis de frames y subtítulos"
+                    >
+                      <Youtube className="w-3.5 h-3.5" />
+                      <span>{ytConnected ? 'YouTube ✓' : 'Conectar YouTube'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1354,6 +1384,15 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
           isOpen={!!selectedStreamForComments}
           onClose={() => setSelectedStreamForComments(null)}
           allowAnalyzeAds={isAdminMode}
+        />
+      )}
+
+      {isAdminMode && (
+        <YouTubeSignInModal
+          isOpen={showYouTubeAuthModal}
+          onClose={() => setShowYouTubeAuthModal(false)}
+          testVideoId={liveStream?.video_id || pastStreams[0]?.video_id}
+          onAuthChanged={(st) => setYtConnected(st.connected)}
         />
       )}
     </div>
