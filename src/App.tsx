@@ -1043,9 +1043,9 @@ export default function App({ initialData }: AppProps) {
                     </a>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                    {channelsList.slice(0, 16).map((ch) => (
+                    {channelsList.slice(0, 16).map((ch, idx) => (
                       <a
-                        key={ch.channel_id || ch.channel}
+                        key={`${ch.channel_id || 'ch'}-${ch.channel || ''}-${idx}`}
                         href={`/channel/${ch.channel}`}
                         onClick={(e) => {
                           e.preventDefault();

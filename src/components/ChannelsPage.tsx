@@ -318,7 +318,7 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
 
             return (
               <div
-                key={channel.channel_id}
+                key={`${channel.channel_id || 'ch'}-${channel.channel || ''}-${index}`}
                 className={`bg-white rounded-xl shadow-xs hover:shadow-lg transition-all duration-300 border overflow-hidden group hover:-translate-y-0.5 ${
                   hasSuperchats ? 'border-amber-200/70 bg-gradient-to-r from-white via-white to-amber-50/20' : 'border-gray-100'
                 }`}
