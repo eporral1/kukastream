@@ -2,6 +2,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
+    }
+  },
   "rewrites": [
     {
       "source": "/sitemap.xml",

@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import ffmpegStaticPath from 'ffmpeg-static';
 import { Innertube, ClientType } from 'youtubei.js';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
@@ -15,7 +16,6 @@ import {
   getEffectiveYouTubeCookies,
   buildYouTubeAuthHeaders,
   createYouTubeProxyFetch,
-  DESKTOP_CHROME_UA,
 } from './serverYouTubeAuth.ts';
 
 const execFileAsync = promisify(execFile);
@@ -1944,6 +1944,77 @@ export async function testYouTubeStreamAccess(videoId = '79pxuu-OGL8'): Promise<
   };
 }
 
+let cachedFfmpegBinary: string | null = null;
+
+async function ensureExecutableFfmpeg(candidatePath: string): Promise<string | null> {
+  try {
+    await fs.access(candidatePath, fs.constants.F_OK);
+  } catch {
+    return null;
+  }
+  try {
+    await fs.access(candidatePath, fs.constants.X_OK);
+    return candidatePath;
+  } catch {
+    // Try setting executable bit in place; if read-only (e.g., AWS Lambda /var/task), copy to /tmp
+    try {
+      await fs.chmod(candidatePath, 0o755);
+      await fs.access(candidatePath, fs.constants.X_OK);
+      return candidatePath;
+    } catch {
+      try {
+        const tmpBin = path.join(os.tmpdir(), 'ffmpeg-static-bin');
+        await fs.copyFile(candidatePath, tmpBin);
+        await fs.chmod(tmpBin, 0o755);
+        await fs.access(tmpBin, fs.constants.X_OK);
+        return tmpBin;
+      } catch {
+        return null;
+      }
+    }
+  }
+}
+
+async function resolveFfmpegBinary(): Promise<string> {
+  if (cachedFfmpegBinary) {
+    if (cachedFfmpegBinary === 'ffmpeg') return cachedFfmpegBinary;
+    try {
+      await fs.access(cachedFfmpegBinary, fs.constants.X_OK);
+      return cachedFfmpegBinary;
+    } catch {
+      cachedFfmpegBinary = null;
+    }
+  }
+
+  const rawStatic =
+    typeof ffmpegStaticPath === 'string'
+      ? ffmpegStaticPath
+      : (ffmpegStaticPath as any)?.default && typeof (ffmpegStaticPath as any).default === 'string'
+        ? String((ffmpegStaticPath as any).default)
+        : '';
+
+  const fileCandidates = [
+    (process.env.FFMPEG_PATH || '').trim(),
+    (process.env.FFMPEG_BIN || '').trim(),
+    rawStatic,
+    path.resolve(process.cwd(), 'node_modules/ffmpeg-static/ffmpeg'),
+    '/var/task/node_modules/ffmpeg-static/ffmpeg',
+    '/usr/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+  ].filter(Boolean);
+
+  for (const candidate of fileCandidates) {
+    const usable = await ensureExecutableFfmpeg(candidate);
+    if (usable) {
+      cachedFfmpegBinary = usable;
+      return usable;
+    }
+  }
+
+  cachedFfmpegBinary = 'ffmpeg';
+  return 'ffmpeg';
+}
+
 /**
  * Extracts bottom-strip (lower ~35%, scaled to minimum legible 640px width) JPEG frames
  * every `stepSec` seconds across `[winStart, winEnd)`.
@@ -1956,6 +2027,7 @@ async function extractFfmpegFramesForWindow(
   stepSec: number,
   signal?: AbortSignal
 ): Promise<Array<{ sec: number; base64: string }>> {
+  const ffmpegBin = await resolveFfmpegBinary();
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ytframes-'));
   const frames: Array<{ sec: number; base64: string }> = [];
   try {
@@ -1970,7 +2042,7 @@ async function extractFfmpegFramesForWindow(
       if (!outFile.startsWith(tmpDir + path.sep)) continue;
       try {
         await execFileAsync(
-          'ffmpeg',
+          ffmpegBin,
           [
             '-loglevel',
             'error',
@@ -1994,7 +2066,8 @@ async function extractFfmpegFramesForWindow(
           frames.push({ sec, base64: buf.toString('base64') });
         }
       } catch (err: any) {
-        if (err?.code === 'ENOENT') {
+        if (err?.code === 'ENOENT' || err?.code === 'EACCES') {
+          cachedFfmpegBinary = null;
           throw new Error('FFMPEG_NOT_AVAILABLE');
         }
         // Skip unreadable timestamp (e.g. past actual video end)
