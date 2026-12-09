@@ -8,7 +8,7 @@ import { HeatmapTable } from './HeatmapTable';
 import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
-import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds } from '../utils/dateFilter';
+import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime } from '../utils/dateFilter';
 import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2, BarChart3, LineChart, Clock, Youtube } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
@@ -17,6 +17,7 @@ import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdmin
 import { buildChannelFixedDescription } from '../utils/channelSeo';
 import { buildBrandStreamKey } from '../utils/brandStreamKey';
 import { YouTubeSignInModal } from './YouTubeSignInModal';
+import { getCachedChannelMeta, registerChannelsInCache, isValidChannelThumb } from '../utils/channelCache';
 
 interface ChannelDetailPageProps {
   channel: Channel;
@@ -74,7 +75,21 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   onBack,
   onNavigateBrandStream,
 }) => {
-  const [channel, setChannel] = useState<Channel>(initialChannel);
+  const [channel, setChannel] = useState<Channel>(() => {
+    const cached = getCachedChannelMeta(initialChannel.channel || initialChannel.channel_id);
+    if (!cached) return initialChannel;
+    return {
+      ...initialChannel,
+      channel_id: initialChannel.channel_id || cached.channel_id || '',
+      channel: initialChannel.channel || cached.channel,
+      channel_name: initialChannel.channel_name || cached.channel_name,
+      thumb: isValidChannelThumb(initialChannel.thumb) ? initialChannel.thumb : cached.thumb,
+      subs: initialChannel.subs || cached.subs || 0,
+      twitter: initialChannel.twitter || cached.twitter,
+      tags: initialChannel.tags || cached.tags || 'stream',
+      type: initialChannel.type || cached.type,
+    };
+  });
   const [liveStream, setLiveStream] = useState<Stream | undefined>(
     initialLiveStream?.live === 'live' && !isStreamTitleBlocked(initialLiveStream?.video_title)
       ? initialLiveStream
@@ -101,7 +116,22 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const [ytConnected, setYtConnected] = useState<boolean | null>(null);
   const [isLoadingChannel, setIsLoadingChannel] = useState<boolean>(true);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const [isLogoLoaded, setIsLogoLoaded] = useState<boolean>(false);
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
   const lastFetchedId = useRef<string | null>(null);
+
+  const hasValidThumb = isValidChannelThumb(channel?.thumb);
+  const hasValidChannelName = Boolean(channel?.channel_name && channel.channel_name.trim() !== '');
+
+  useEffect(() => {
+    if (!hasValidThumb) {
+      setIsLogoLoaded(false);
+      return;
+    }
+    if (logoImgRef.current && logoImgRef.current.complete && logoImgRef.current.naturalWidth > 0) {
+      setIsLogoLoaded(true);
+    }
+  }, [channel?.thumb, hasValidThumb]);
 
   useEffect(() => {
     const syncToken = () => setIsAdminMode(hasChannelAdminToken());
@@ -223,7 +253,32 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
 
     setIsLoadingChannel(true);
     setChannelError(null);
-    console.log(`[DEBUG] tryFetchChannel called for: ${channelIdentifier}`);
+
+    // Priority 1: Load channel logo & name FIRST via lightweight mode=meta query if not already cached
+    const cachedNow = getCachedChannelMeta(channelIdentifier);
+    if (!cachedNow || !cachedNow.channel_name || !isValidChannelThumb(cachedNow.thumb)) {
+      const metaParams = new URLSearchParams({ id: channelIdentifier, mode: 'meta' });
+      fetch(`/api/channel?${metaParams.toString()}`, {
+        headers: { 'X-App-Client': 'streamingargy' },
+      })
+        .then((r) => r.json().catch(() => null))
+        .then((metaData) => {
+          if (metaData?.success && metaData?.channel) {
+            registerChannelsInCache([metaData.channel]);
+            setChannel((prev) => ({
+              ...prev,
+              ...metaData.channel,
+              avg_viewers: prev?.avg_viewers || metaData.channel.avg_viewers,
+              avg_likes: prev?.avg_likes || metaData.channel.avg_likes,
+              avg_comments: prev?.avg_comments || metaData.channel.avg_comments,
+              avg_unique_commentators:
+                prev?.avg_unique_commentators || metaData.channel.avg_unique_commentators,
+            }));
+          }
+        })
+        .catch(() => {});
+    }
+
     try {
         const queryParams = new URLSearchParams({ id: channelIdentifier });
         if (adminMode) {
@@ -251,6 +306,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
           );
 
           if (data.channel) {
+            registerChannelsInCache([data.channel]);
             setChannel(data.channel);
             const label = data.channel.channel_name || data.channel.channel || 'Canal';
             const desc = buildChannelFixedDescription({
@@ -384,20 +440,33 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
         <div className="p-6 md:p-8">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="flex items-start md:items-center space-x-5">
-              <img
-                src={channel.thumb}
-                alt={channel.channel_name}
-                className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-4 border-gray-100 shadow-sm shrink-0"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?w=160&h=160&fit=crop&crop=faces&q=80';
-                }}
-              />
+              <div className="relative w-20 h-20 sm:w-24 sm:h-24 shrink-0">
+                {(!hasValidThumb || !isLogoLoaded) && (
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gray-200 animate-pulse border-4 border-gray-100 shadow-sm" />
+                )}
+                {hasValidThumb && (
+                  <img
+                    ref={logoImgRef}
+                    src={channel.thumb}
+                    alt={channel.channel_name || channel.channel}
+                    onLoad={() => setIsLogoLoaded(true)}
+                    onError={() => setIsLogoLoaded(false)}
+                    className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-4 border-gray-100 shadow-sm transition-opacity duration-150 ${
+                      isLogoLoaded ? 'opacity-100' : 'opacity-0 absolute inset-0'
+                    }`}
+                  />
+                )}
+              </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-                    {channel.channel_name}
-                  </h1>
-                  {isLoadingChannel ? (
+                  {hasValidChannelName ? (
+                    <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+                      {channel.channel_name}
+                    </h1>
+                  ) : (
+                    <div className="h-8 sm:h-9 w-48 bg-gray-200 rounded-lg animate-pulse"></div>
+                  )}
+                  {isLoadingChannel && (!channel.subs || channel.subs <= 0) ? (
                     <div className="h-6 w-28 bg-gray-200 rounded-full animate-pulse"></div>
                   ) : channel.subs && channel.subs > 0 ? (
                     <span className="bg-blue-100 text-blue-800 text-xs sm:text-sm font-semibold px-2.5 py-0.5 rounded-full">
@@ -405,9 +474,16 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     </span>
                   ) : null}
                 </div>
-                <p className="text-sm text-gray-600 max-w-2xl leading-relaxed mb-3">
-                  {channelFixedDescription}
-                </p>
+                {hasValidChannelName ? (
+                  <p className="text-sm text-gray-600 max-w-2xl leading-relaxed mb-3">
+                    {channelFixedDescription}
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-w-xl mb-3 py-1">
+                    <div className="h-3.5 w-full bg-gray-200 rounded animate-pulse"></div>
+                    <div className="h-3.5 w-4/5 bg-gray-200 rounded animate-pulse"></div>
+                  </div>
+                )}
                 <div className="flex items-center gap-3 flex-wrap">
                   <a
                     href={`https://youtube.com/${channel.channel}`}
@@ -537,26 +613,28 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                       En Directo
                     </span>
                     <span>•</span>
-                    <span>Iniciado: {formatArgentinaDateTime(liveStream.start_date) || 'Hoy'}</span>
-                    {isAdminMode && (liveStream.start_date || liveStream.video_start_date || liveStream.scrape_date) && (
+                    <span>
+                      Iniciado:{' '}
+                      {(channel.type === 'eternal' || liveStream.type === 'eternal'
+                        ? formatArgentinaDateTime(liveStream.start_date)
+                        : formatUtcToArgentinaDateTime(liveStream.start_date)) || 'Hoy'}
+                    </span>
+                    {/*(liveStream.actual_start || isAdminMode) && (
                       <span
                         className="inline-flex items-center gap-1 font-mono text-xs bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
-                        title={
-                          liveStream.video_start_date && liveStream.video_start_date !== liveStream.start_date
-                            ? `start_date: ${liveStream.start_date || '-'} | video_start_date: ${liveStream.video_start_date}`
-                            : `start_date: ${liveStream.start_date || liveStream.scrape_date || '-'}`
-                        }
+                        title={`live.actual_start: ${liveStream.actual_start || 'NULL'} | start_date: ${liveStream.start_date || '-'} | video_start_date: ${liveStream.video_start_date || '-'}`}
                       >
                         <Clock className="w-3 h-3 text-slate-500 shrink-0" />
                         <span>
-                          Start time:{' '}
-                          {formatArgentinaDateTimeWithSeconds(liveStream.start_date || liveStream.scrape_date)}
-                          {liveStream.video_start_date && liveStream.video_start_date !== liveStream.start_date
-                            ? ` · Video: ${formatArgentinaDateTimeWithSeconds(liveStream.video_start_date)}`
-                            : ''}
+                          actual_start:{' '}
+                          <strong className="font-semibold text-slate-900">
+                            {liveStream.actual_start
+                              ? formatArgentinaDateTimeWithSeconds(liveStream.actual_start)
+                              : 'sin dato'}
+                          </strong>
                         </span>
                       </span>
-                    )}
+                    )*/}
                     {liveStream.superchats && liveStream.superchats.length > 0 && (
                       <>
                         <span>•</span>
@@ -1035,27 +1113,26 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                         <Calendar className="w-3.5 h-3.5" />
                         <span>
                           Fecha de emisión:{' '}
-                          {formatArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)}
+                          {channel.type === 'eternal' || pastStream.type === 'eternal'
+                            ? formatArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)
+                            : formatUtcToArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)}
                         </span>
-                        {isAdminMode && (pastStream.start_date || pastStream.video_start_date || pastStream.scrape_date) && (
+                        {/*(pastStream.actual_start || isAdminMode) && (
                           <span
                             className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
-                            title={
-                              pastStream.video_start_date && pastStream.video_start_date !== pastStream.start_date
-                                ? `start_date: ${pastStream.start_date || '-'} | video_start_date: ${pastStream.video_start_date}`
-                                : `start_date: ${pastStream.start_date || pastStream.scrape_date || '-'}`
-                            }
+                            title={`live.actual_start: ${pastStream.actual_start || 'NULL'} | start_date: ${pastStream.start_date || '-'} | video_start_date: ${pastStream.video_start_date || '-'}`}
                           >
                             <Clock className="w-3 h-3 text-slate-500 shrink-0" />
                             <span>
-                              Start time:{' '}
-                              {formatArgentinaDateTimeWithSeconds(pastStream.start_date || pastStream.scrape_date)}
-                              {pastStream.video_start_date && pastStream.video_start_date !== pastStream.start_date
-                                ? ` · Video: ${formatArgentinaDateTimeWithSeconds(pastStream.video_start_date)}`
-                                : ''}
+                              actual_start:{' '}
+                              <strong className="font-semibold text-slate-900">
+                                {pastStream.actual_start
+                                  ? formatArgentinaDateTimeWithSeconds(pastStream.actual_start)
+                                  : 'sin dato'}
+                              </strong>
                             </span>
                           </span>
-                        )}
+                        )*/}
                         {pastStream.superchats && pastStream.superchats.length > 0 && (
                           <>
                             <span>•</span>

@@ -17,6 +17,7 @@ export interface BrandMeasuredStream {
   video_title: string;
   start_date: string;
   video_start_date: string;
+  actual_start?: string | null;
   scrape_date: string;
   avg_viewers: number;
   peak_viewers: number;
@@ -77,6 +78,7 @@ export interface BrandStreamDetailPayload {
     unique_commentators: number;
     start_date: string;
     video_start_date: string;
+    actual_start: string | null;
     scrape_date: string;
     superchats_total: number;
     superchats_count: number;
@@ -142,6 +144,18 @@ function parseDbTimestampMs(dateStr?: string | Date | null): number | null {
 
   const parsed = new Date(str).getTime();
   return isNaN(parsed) ? null : parsed;
+}
+
+function normalizeDbTimestampString(val: any): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val.toISOString();
+  }
+  const str = String(val).trim();
+  if (!str || str.toLowerCase() === 'null' || str.toLowerCase() === 'invalid datetime') {
+    return null;
+  }
+  return str;
 }
 
 async function ensureAdsCacheTableSafe(): Promise<boolean> {
@@ -320,6 +334,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               l.channel_id,
               l.video_title,
               l.start_date,
+              l.actual_start,
               l.scrape_date,
               l.concurrent_viewers,
               l.old_viewers,
@@ -330,7 +345,7 @@ export async function listMeasuredBrandStreams(): Promise<{
        FROM public.live l
        JOIN public.channels c ON l.channel_id = c.channel_id
        WHERE l.video_id = ANY($1)
-       ORDER BY l.video_id, l.scrape_date DESC`,
+       ORDER BY l.video_id, (l.actual_start IS NOT NULL) DESC, l.scrape_date DESC`,
       [videoIds]
     );
     for (const row of liveRes.rows || []) {
@@ -566,6 +581,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               video_title: String(prog.video_title || meta.video_title || 'Emisión'),
               start_date: new Date(prog.start_time).toISOString(),
               video_start_date: videoFirstDate,
+              actual_start: normalizeDbTimestampString(meta.actual_start),
               scrape_date: new Date(prog.end_time).toISOString(),
               avg_viewers: mentionAvgViewers,
               peak_viewers: Number(prog.peak_viewers || prog.avg_viewers || 0),
@@ -622,6 +638,7 @@ export async function listMeasuredBrandStreams(): Promise<{
               ? new Date(fallbackProg.start_time).toISOString()
               : videoFirstDate,
             video_start_date: videoFirstDate,
+            actual_start: normalizeDbTimestampString(meta.actual_start),
             scrape_date: fallbackProg?.end_time
               ? new Date(fallbackProg.end_time).toISOString()
               : meta.scrape_date
@@ -680,6 +697,7 @@ export async function listMeasuredBrandStreams(): Promise<{
         video_start_date: meta.start_date
           ? new Date(meta.start_date).toISOString()
           : videoFirstDate,
+        actual_start: normalizeDbTimestampString(meta.actual_start),
         scrape_date: meta.scrape_date
           ? new Date(meta.scrape_date).toISOString()
           : vStats?.last_date || videoFirstDate,
@@ -783,7 +801,7 @@ export async function getBrandStreamDetail(
      FROM public.live l
      JOIN public.channels c ON l.channel_id = c.channel_id
      WHERE l.video_id = $1
-     ORDER BY l.scrape_date DESC
+     ORDER BY (l.actual_start IS NOT NULL) DESC, l.scrape_date DESC
      LIMIT 1`,
     [videoId]
   );
@@ -987,6 +1005,7 @@ export async function getBrandStreamDetail(
       unique_commentators: finalAuthors,
       start_date: showStartDate,
       video_start_date: isEternal ? videoFirstDate : showStartDate,
+      actual_start: normalizeDbTimestampString(meta.actual_start),
       scrape_date: showEndDate,
       superchats_total: superchatsTotal,
       superchats_count: superchatsCount,

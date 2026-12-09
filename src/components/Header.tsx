@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { RefreshCw, Radio, Menu, X, DollarSign, Swords } from 'lucide-react';
+import { RefreshCw, Radio, Menu, X, DollarSign, Swords, Share2 } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
+import { hasChannelAdminToken } from '../utils/channelAdminToken';
 
 interface HeaderProps {
   currentPath: string;
@@ -18,8 +19,10 @@ export const Header: React.FC<HeaderProps> = ({
   onRefresh,
   isSimulating,
   onToggleSimulate,
+  onOpenSocialModal,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isAdmin = hasChannelAdminToken();
 
   const handleNav = (path: string) => {
     onNavigate(path);
@@ -194,15 +197,17 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-xs text-gray-400">({lastUpdate})</span>
             </div>*/}
 
-            {/* Quick Actions: Share Tweet text & Refresh */}
-            {/*<button
-              onClick={onOpenSocialModal}
-              title="Generar ranking para X / Twitter"
-              className="p-2 text-gray-600 hover:text-blue-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
-            >
-              <Share2 className="w-4 h-4" />
-              <span className="hidden lg:inline">Ranking X</span>
-            </button>*/}
+            {/* Quick Actions: Share Tweet text & Refresh (admin token only) */}
+            {isAdmin && (
+              <button
+                onClick={onOpenSocialModal}
+                title="Publicar / Generar ranking para X / Twitter"
+                className="p-2 text-gray-700 hover:text-black hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span className="hidden lg:inline">Publicar en X</span>
+              </button>
+            )}
 
             <button
               onClick={onRefresh}

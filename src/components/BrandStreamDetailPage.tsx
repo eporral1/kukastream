@@ -273,25 +273,25 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
                       </strong>
                     </span>
                   </span>
-                  {isAdminMode && (detail.stream.start_date || detail.stream.video_start_date || detail.stream.scrape_date) && (
-                    <span
-                      className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
-                      title={
-                        detail.stream.video_start_date && detail.stream.video_start_date !== detail.stream.start_date
-                          ? `start_date: ${detail.stream.start_date || '-'} | video_start_date: ${detail.stream.video_start_date}`
-                          : `start_date: ${detail.stream.start_date || detail.stream.scrape_date || '-'}`
-                      }
-                    >
-                      <Clock className="w-3 h-3 text-slate-500 shrink-0" />
-                      <span>
-                        Start time:{' '}
-                        {formatArgentinaDateTimeWithSeconds(detail.stream.start_date || detail.stream.scrape_date)}
-                        {detail.stream.video_start_date && detail.stream.video_start_date !== detail.stream.start_date
-                          ? ` · Video: ${formatArgentinaDateTimeWithSeconds(detail.stream.video_start_date)}`
-                          : ''}
-                      </span>
+                  <span
+                    className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
+                    title={`live.actual_start: ${detail.stream.actual_start || 'NULL'} | start_date: ${detail.stream.start_date || '-'} | video_start_date: ${detail.stream.video_start_date || '-'}`}
+                  >
+                    <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                    <span>
+                      actual_start:{' '}
+                      <strong className="font-semibold text-slate-900">
+                        {detail.stream.actual_start
+                          ? formatArgentinaDateTimeWithSeconds(detail.stream.actual_start)
+                          : 'sin dato'}
+                      </strong>
+                      {isAdminMode &&
+                      detail.stream.start_date &&
+                      detail.stream.start_date !== detail.stream.actual_start
+                        ? ` · Start: ${formatArgentinaDateTimeWithSeconds(detail.stream.start_date)}`
+                        : ''}
                     </span>
-                  )}
+                  </span>
                   {Number(detail.stream.superchats_total) > 0 && (
                     <>
                       <span className="text-gray-300">·</span>

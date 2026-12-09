@@ -18,6 +18,7 @@ import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import brandsHeroSamplesData from '../data/brandsHeroSamples.json';
+import { registerChannelsInCache } from '../utils/channelCache';
 
 function formatOffsetTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -209,6 +210,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
     const samples = (brandsHeroSamplesData as PrecalculatedHeroSample[]).filter(
       (s) => s && Array.isArray(s.ads) && s.ads.length > 0 && !isStreamTitleBlocked(s.video_title)
     );
+    registerChannelsInCache(samples);
     const withThree = samples.filter((s) => s.ads.length >= 3);
     return withThree.length > 0 ? withThree : samples;
   }, []);
@@ -284,7 +286,9 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        setStreams(Array.isArray(data.streams) ? data.streams : []);
+        const list = Array.isArray(data.streams) ? data.streams : [];
+        setStreams(list);
+        registerChannelsInCache(list);
         if (data.summary) {
           setSummary(data.summary);
         }

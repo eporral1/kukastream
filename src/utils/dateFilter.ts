@@ -161,3 +161,116 @@ export function formatArgentinaDateTimeWithSeconds(dateStr?: string | null): str
 
   return str;
 }
+
+/**
+ * Converts a UTC timestamp from the database (such as `live.actual_start` from YouTube API)
+ * into GMT-3 (Argentina local time) with seconds: "DD/MM/YYYY HH:MM:SS hs".
+ */
+export function formatUtcToGmt3DateTimeWithSeconds(dateStr?: string | null | Date): string {
+  if (!dateStr) return '';
+  let utcMs: number | null = null;
+
+  if (dateStr instanceof Date) {
+    utcMs = isNaN(dateStr.getTime()) ? null : dateStr.getTime();
+  } else {
+    const str = String(dateStr).trim();
+    if (!str) return '';
+    const match = str.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (match) {
+      const year = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10);
+      const day = parseInt(match[3], 10);
+      const hour = match[4] !== undefined ? parseInt(match[4], 10) : 0;
+      const minute = match[5] !== undefined ? parseInt(match[5], 10) : 0;
+      const second = match[6] !== undefined ? parseInt(match[6], 10) : 0;
+      utcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+    } else {
+      const parsed = new Date(str).getTime();
+      if (!isNaN(parsed)) utcMs = parsed;
+    }
+  }
+
+  if (utcMs === null) return String(dateStr);
+
+  // Subtract 3 hours for GMT-3
+  const gmt3Date = new Date(utcMs - 3 * 3600 * 1000);
+  const dd = String(gmt3Date.getUTCDate()).padStart(2, '0');
+  const mm = String(gmt3Date.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = gmt3Date.getUTCFullYear();
+  const hh = String(gmt3Date.getUTCHours()).padStart(2, '0');
+  const min = String(gmt3Date.getUTCMinutes()).padStart(2, '0');
+  const ss = String(gmt3Date.getUTCSeconds()).padStart(2, '0');
+
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss} hs`;
+}
+
+/**
+ * Converts a UTC timestamp from the database into Argentina local time (GMT-3)
+ * using IANA timeZone 'America/Argentina/Buenos_Aires' via Intl.DateTimeFormat
+ * so any daylight saving time (DST) rules are automatically respected.
+ * Output format: "DD/MM/YYYY HH:MM hs".
+ */
+export function formatUtcToArgentinaDateTime(dateStr?: string | null | Date): string {
+  if (!dateStr) return '';
+  let utcMs: number | null = null;
+
+  if (dateStr instanceof Date) {
+    utcMs = isNaN(dateStr.getTime()) ? null : dateStr.getTime();
+  } else {
+    const str = String(dateStr).trim();
+    if (!str) return '';
+    const match = str.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (match) {
+      const year = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10);
+      const day = parseInt(match[3], 10);
+      const hour = match[4] !== undefined ? parseInt(match[4], 10) : 0;
+      const minute = match[5] !== undefined ? parseInt(match[5], 10) : 0;
+      const second = match[6] !== undefined ? parseInt(match[6], 10) : 0;
+      utcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+    } else {
+      const parsed = new Date(str).getTime();
+      if (!isNaN(parsed)) utcMs = parsed;
+    }
+  }
+
+  if (utcMs === null) return String(dateStr);
+
+  try {
+    const formatter = new Intl.DateTimeFormat('es-AR', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(new Date(utcMs));
+    const map: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') {
+        map[part.type] = part.value;
+      }
+    }
+    const dd = (map.day || '01').padStart(2, '0');
+    const mm = (map.month || '01').padStart(2, '0');
+    const yyyy = map.year || '2026';
+    const hh = (map.hour === '24' ? '00' : map.hour || '00').padStart(2, '0');
+    const min = (map.minute || '00').padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${min} hs`;
+  } catch {
+    const gmt3Date = new Date(utcMs - 3 * 3600 * 1000);
+    const dd = String(gmt3Date.getUTCDate()).padStart(2, '0');
+    const mm = String(gmt3Date.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = gmt3Date.getUTCFullYear();
+    const hh = String(gmt3Date.getUTCHours()).padStart(2, '0');
+    const min = String(gmt3Date.getUTCMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${min} hs`;
+  }
+}
+

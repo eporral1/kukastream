@@ -8,7 +8,7 @@ import { StreamsPage } from './components/StreamsPage';
 import { ChannelDetailPage } from './components/ChannelDetailPage';
 import { SuperchatsRankingPage } from './components/SuperchatsRankingPage';
 import { FaceOffPage } from './components/FaceOffPage';
-import { DevSocialModal } from './components/DevSocialModal';
+import { DevSocialModal, buildTop3RankingTweetText } from './components/DevSocialModal';
 import { StreamCommentsModal } from './components/StreamCommentsModal';
 import { ContactPage } from './components/ContactPage';
 import { CrossChatUsersPage } from './components/CrossChatUsersPage';
@@ -26,6 +26,7 @@ import { isStreamTitleBlocked } from './config/streamFilters';
 import { formatNumber } from './data/mockData';
 import { buildChannelFixedDescription } from './utils/channelSeo';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from './utils/channelAdminToken';
+import { getCachedChannelMeta, registerChannelsInCache, isValidChannelThumb } from './utils/channelCache';
 
 export interface InitialPrerenderData {
   streams?: Stream[];
@@ -140,6 +141,7 @@ export default function App({ initialData }: AppProps) {
           .filter((s: Stream) => isOctober2026OrLater(s.scrape_date) || isOctober2026OrLater(s.start_date));
         setStreams(liveList);
         setRecentStreams(recentList);
+        registerChannelsInCache([...liveList, ...recentList]);
 
         // Find the most recent scrape_date among all retrieved streams
         const allDates = [...liveList, ...recentList]
@@ -186,6 +188,7 @@ export default function App({ initialData }: AppProps) {
         const data = await res.json();
         if (data.success && Array.isArray(data.channels)) {
           setChannelsList(data.channels);
+          registerChannelsInCache(data.channels);
         } else {
           setChannelsList([]);
         }
@@ -198,10 +201,20 @@ export default function App({ initialData }: AppProps) {
     }
   }, []);
 
-  // Initialize Google Analytics on mount
+  // Initialize Google Analytics, warm channel cache & capture admin token on mount
   useEffect(() => {
+    hasChannelAdminToken();
     initAnalytics();
-  }, []);
+    if (resolvedInitialData?.channelsList?.length) {
+      registerChannelsInCache(resolvedInitialData.channelsList);
+    }
+    if (resolvedInitialData?.streams?.length || resolvedInitialData?.recentStreams?.length) {
+      registerChannelsInCache([
+        ...(resolvedInitialData?.streams || []),
+        ...(resolvedInitialData?.recentStreams || []),
+      ]);
+    }
+  }, [resolvedInitialData]);
 
   // Initial fetch on /ranking & category change
   useEffect(() => {
@@ -253,10 +266,9 @@ export default function App({ initialData }: AppProps) {
   const handleShareTwitter = async () => {
     try {
       setIsCapturing(true);
-      trackEvent('share_twitter_ranking', { active_streams: streams.length });
-      const top3 = streams.slice(0, 3);
-      const top3Text = top3.map((s, i) => `${i + 1}. ${s.channel_name}: ${Number(s.concurrent_viewers || 0).toLocaleString('es-AR')} espectadores`).join('\n');
-      const text = encodeURIComponent(`📊 TOP 3 STREAMINGS EN VIVO (${SITE_NAME})\n\n${top3Text}\n\nMirá todo el ranking acá: ${window.location.origin}`);
+      trackEvent('share_twitter_ranking', { active_streams: sortedLiveStreams.length });
+      const tweetRaw = buildTop3RankingTweetText(sortedLiveStreams);
+      const text = encodeURIComponent(tweetRaw);
       
       // Try html2canvas if available
       try {
@@ -286,7 +298,16 @@ export default function App({ initialData }: AppProps) {
   };
 
   // Sync URL history state
-  const navigate = useCallback((path: string) => {
+  const navigate = useCallback((rawPath: string) => {
+    let path = rawPath;
+    if (hasChannelAdminToken()) {
+      const [pathname, qs = ''] = rawPath.split('?');
+      const params = new URLSearchParams(qs);
+      if (!params.has('token')) {
+        params.set('token', CHANNEL_ADMIN_TOKEN);
+        path = `${pathname}?${params.toString()}`;
+      }
+    }
     trackEvent('navigation_click', { destination: path });
     const prevPath =
       typeof window !== 'undefined'
@@ -415,6 +436,7 @@ export default function App({ initialData }: AppProps) {
     const withAt = currentChannelIdentifier.startsWith('@') ? currentChannelIdentifier : `@${currentChannelIdentifier}`;
     const withoutAt = currentChannelIdentifier.startsWith('@') ? currentChannelIdentifier.substring(1) : currentChannelIdentifier;
 
+    // 1. Check loaded channelsList
     const found = channelsList.find(
       (c) =>
         c &&
@@ -423,10 +445,59 @@ export default function App({ initialData }: AppProps) {
           (c.channel_id || '').toLowerCase() === currentChannelIdentifier ||
           (c.channel_name || '').toLowerCase() === currentChannelIdentifier)
     );
+    if (found && isValidChannelThumb(found.thumb) && found.channel_name) {
+      return found;
+    }
 
-    if (found) return found;
+    // 2. Check loaded live streams & recent streams (from /ranking)
+    const streamMatch = [...streams, ...recentStreams].find(
+      (s) =>
+        s &&
+        ((s.channel || '').toLowerCase() === withAt ||
+          (s.channel || '').toLowerCase() === withoutAt ||
+          (s.channel_id || '').toLowerCase() === currentChannelIdentifier ||
+          (s.channel_name || '').toLowerCase() === currentChannelIdentifier)
+    );
+    if (streamMatch && (streamMatch.channel_name || isValidChannelThumb(streamMatch.thumb))) {
+      const cached = getCachedChannelMeta(currentChannelIdentifier);
+      return {
+        channel_id: streamMatch.channel_id || found?.channel_id || cached?.channel_id || currentChannelIdentifier,
+        channel: streamMatch.channel || found?.channel || cached?.channel || withAt,
+        channel_name: streamMatch.channel_name || found?.channel_name || cached?.channel_name || '',
+        description: found?.description || cached?.description || '',
+        subs: streamMatch.subs || found?.subs || cached?.subs || 0,
+        thumb: isValidChannelThumb(streamMatch.thumb)
+          ? streamMatch.thumb!
+          : isValidChannelThumb(found?.thumb)
+          ? found!.thumb
+          : cached?.thumb || '',
+        tags: streamMatch.tags || found?.tags || cached?.tags || 'stream',
+        twitter: streamMatch.twitter || found?.twitter || cached?.twitter,
+        type: streamMatch.type || found?.type || cached?.type,
+        avg_viewers: found?.avg_viewers || 0,
+        avg_likes: found?.avg_likes || 0,
+      } as Channel;
+    }
 
-    // Check if the server injected #prerender-channel JSON metadata in <head> for direct /channel/:id loads
+    // 3. Check persistent/memory channelCache
+    const cachedMeta = getCachedChannelMeta(currentChannelIdentifier);
+    if (cachedMeta && (cachedMeta.channel_name || isValidChannelThumb(cachedMeta.thumb))) {
+      return {
+        channel_id: cachedMeta.channel_id || found?.channel_id || currentChannelIdentifier,
+        channel: cachedMeta.channel || found?.channel || withAt,
+        channel_name: cachedMeta.channel_name || found?.channel_name || '',
+        description: cachedMeta.description || found?.description || '',
+        subs: cachedMeta.subs || found?.subs || 0,
+        thumb: cachedMeta.thumb || (isValidChannelThumb(found?.thumb) ? found!.thumb : ''),
+        tags: cachedMeta.tags || found?.tags || 'stream',
+        twitter: cachedMeta.twitter || found?.twitter,
+        type: cachedMeta.type || found?.type,
+        avg_viewers: found?.avg_viewers || 0,
+        avg_likes: found?.avg_likes || 0,
+      } as Channel;
+    }
+
+    // 4. Check if the server injected #prerender-channel JSON metadata in <head> for direct /channel/:id loads
     if (typeof document !== 'undefined') {
       try {
         const el = document.getElementById('prerender-channel');
@@ -439,6 +510,7 @@ export default function App({ initialData }: AppProps) {
               (parsed.channel_id || '').toLowerCase() === currentChannelIdentifier ||
               (parsed.channel_name || '').toLowerCase() === currentChannelIdentifier)
           ) {
+            registerChannelsInCache([parsed]);
             return parsed as Channel;
           }
         }
@@ -447,19 +519,21 @@ export default function App({ initialData }: AppProps) {
       }
     }
 
-    // Default object so ChannelDetailPage can request /api/channel/:id and populate
+    if (found) return found;
+
+    // 5. Fallback empty name/thumb so ChannelDetailPage renders skeleton placeholder while loading fast meta
     return {
       channel_id: currentChannelIdentifier,
       channel: withAt,
-      channel_name: withoutAt,
+      channel_name: '',
       description: '',
       subs: 0,
-      thumb: `https://yt3.ggpht.com/`,
+      thumb: '',
       tags: 'stream',
       avg_viewers: 0,
       avg_likes: 0,
     };
-  }, [currentChannelIdentifier, channelsList]);
+  }, [currentChannelIdentifier, channelsList, streams, recentStreams]);
 
   // Dynamically set document.title ("SITE_NAME - SECCION") and fire GA4 page_view on route change
   useEffect(() => {
@@ -753,7 +827,7 @@ export default function App({ initialData }: AppProps) {
                   const el = document.getElementById('live');
                   el?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                onShareTwitter={handleShareTwitter}
+                onShareTwitter={hasChannelAdminToken() ? handleShareTwitter : undefined}
                 isCapturing={isCapturing}
               />
 
@@ -890,13 +964,23 @@ export default function App({ initialData }: AppProps) {
                       return (
                         <div
                           key={stream.video_id}
-                          className="bg-white/90 rounded-xl p-4 sm:p-5 border border-gray-200/80 shadow-2xs hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                          onClick={() => navigate(`/channel/${stream.channel}`)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              navigate(`/channel/${stream.channel}`);
+                            }
+                          }}
+                          className="bg-white/90 rounded-xl p-4 sm:p-5 border border-gray-200/80 shadow-2xs hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group"
                         >
                           <div className="flex items-start sm:items-center space-x-3.5 min-w-0 flex-1">
                             <a
                               href={`/channel/${stream.channel}`}
                               onClick={(e) => {
                                 e.preventDefault();
+                                e.stopPropagation();
                                 navigate(`/channel/${stream.channel}`);
                               }}
                               className="shrink-0 focus:outline-none cursor-pointer"
@@ -904,7 +988,7 @@ export default function App({ initialData }: AppProps) {
                               <img
                                 src={stream.thumb || `https://i.ytimg.com/vi/${stream.video_id}/hqdefault.jpg`}
                                 alt={stream.channel_name}
-                                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border-2 border-gray-100"
+                                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border-2 border-gray-100 group-hover:border-blue-500 transition-colors"
                                 onError={(e) => {
                                   (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${stream.video_id}/hqdefault.jpg`;
                                 }}
@@ -916,9 +1000,10 @@ export default function App({ initialData }: AppProps) {
                                   href={`/channel/${stream.channel}`}
                                   onClick={(e) => {
                                     e.preventDefault();
+                                    e.stopPropagation();
                                     navigate(`/channel/${stream.channel}`);
                                   }}
-                                  className="font-bold text-gray-900 text-sm sm:text-base hover:text-blue-600 transition-colors text-left"
+                                  className="font-bold text-gray-900 text-sm sm:text-base group-hover:text-blue-600 hover:text-blue-600 transition-colors text-left"
                                 >
                                   {stream.channel_name}
                                 </a>
@@ -937,6 +1022,7 @@ export default function App({ initialData }: AppProps) {
                                   href={`/channel/${stream.channel}`}
                                   onClick={(e) => {
                                     e.preventDefault();
+                                    e.stopPropagation();
                                     navigate(`/channel/${stream.channel}`);
                                   }}
                                   className="bg-purple-100 hover:bg-purple-200 text-purple-800 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors cursor-pointer"
@@ -945,7 +1031,10 @@ export default function App({ initialData }: AppProps) {
                                   <span>Métricas</span>
                                 </a>
                                 <button
-                                  onClick={() => setSelectedCommentsStream(stream)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedCommentsStream(stream);
+                                  }}
                                   className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer border border-blue-200/60"
                                 >
                                   <span>💬</span>
@@ -960,7 +1049,10 @@ export default function App({ initialData }: AppProps) {
                                 </span>
                                 {rSuperchatsTotal > 0 && (
                                   <button
-                                    onClick={() => setSelectedCommentsStream(stream)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedCommentsStream(stream);
+                                    }}
                                     className="bg-amber-100 hover:bg-amber-200 text-amber-900 px-2.5 py-0.5 rounded-full text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer border border-amber-300"
                                   >
                                     <span>💰</span>
@@ -1106,7 +1198,7 @@ export default function App({ initialData }: AppProps) {
       <DevSocialModal
         isOpen={isSocialModalOpen}
         onClose={() => setIsSocialModalOpen(false)}
-        streams={streams}
+        streams={sortedLiveStreams}
         lastUpdate={lastUpdate}
       />
 

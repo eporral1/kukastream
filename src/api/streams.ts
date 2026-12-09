@@ -366,7 +366,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         GREATEST(sub.concurrent_viewers, sub.old_viewers, 0)::int AS concurrent_viewers,
         sub.old_viewers,
         COALESCE(NULLIF(v_avg.avg_viewers, 0), sub.old_viewers, sub.concurrent_viewers, 0)::int AS avg_viewers,
-        sub.current_likes, sub.old_likes, sub.scrape_date, sub.start_date, sub.live,
+        sub.current_likes, sub.old_likes, sub.scrape_date, sub.start_date, sub.actual_start, sub.live,
         sub.video_title,
         c.channel, c.channel_name, c.description, c.subs, c.thumb, c.tags, c.twitter, c.type,
         COALESCE(comm.comments_count, 0)::int as comments_count,
@@ -384,7 +384,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       FROM (
         SELECT DISTINCT ON (video_id)
           video_id, channel_id, concurrent_viewers, old_viewers,
-          current_likes, old_likes, scrape_date, start_date, live,
+          current_likes, old_likes, scrape_date, start_date, actual_start, live,
           COALESCE(video_title, '') AS video_title
         FROM public.live
         WHERE scrape_date >= COALESCE((SELECT MIN(bday)::timestamp FROM last_7_business_days), '${OCT_2026_CUTOFF}'::timestamp)
@@ -479,7 +479,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (eternalChannelIds.length > 0) {
         const liveRes: any = await executeQuery(
-          `SELECT l.channel_id, l.concurrent_viewers, l.video_id, l.video_title, l.scrape_date, l.start_date
+          `SELECT l.channel_id, l.concurrent_viewers, l.video_id, l.video_title, l.scrape_date, l.start_date, l.actual_start
            FROM public.live l
            WHERE l.channel_id = ANY($1)
              AND l.live = 'live'
@@ -632,6 +632,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               unique_commentators: Number(group.authors_delta || 0),
               chatters_per_viewer: group.avg_viewers > 0 ? Math.min(1, Number((Number(group.authors_delta || 0) / group.avg_viewers).toFixed(4))) : 0,
               start_date: group.start_time,
+              actual_start: isLiveShow ? (liveRow.actual_start || null) : null,
               scrape_date: group.end_time,
               superchats_total: 0,
               superchats_count: 0,

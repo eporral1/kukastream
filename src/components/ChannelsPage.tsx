@@ -8,6 +8,7 @@ import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { calculateChannelEngagement } from '../utils/engagement';
 import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
 import { YouTubeSignInModal } from './YouTubeSignInModal';
+import { registerChannelsInCache } from '../utils/channelCache';
 
 interface ChannelsPageProps {
   channels?: Channel[];
@@ -80,6 +81,7 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
           const data = await res.json();
           if (data.success && Array.isArray(data.channels)) {
             setChannels(data.channels);
+            registerChannelsInCache(data.channels);
             onChannelsLoaded?.(data.channels);
           } else {
             setChannels([]);
@@ -319,7 +321,16 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
             return (
               <div
                 key={`${channel.channel_id || 'ch'}-${channel.channel || ''}-${index}`}
-                className={`bg-white rounded-xl shadow-xs hover:shadow-lg transition-all duration-300 border overflow-hidden group hover:-translate-y-0.5 ${
+                onClick={() => onNavigateChannel(channel.channel)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onNavigateChannel(channel.channel);
+                  }
+                }}
+                className={`bg-white rounded-xl shadow-xs hover:shadow-lg transition-all duration-300 border overflow-hidden group hover:-translate-y-0.5 cursor-pointer ${
                   hasSuperchats ? 'border-amber-200/70 bg-gradient-to-r from-white via-white to-amber-50/20' : 'border-gray-100'
                 }`}
               >
@@ -334,7 +345,10 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                     {/* Channel Info */}
                     <div className="flex items-center space-x-4 flex-1 min-w-0">
                       <button
-                        onClick={() => onNavigateChannel(channel.channel)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNavigateChannel(channel.channel);
+                        }}
                         className="shrink-0 focus:outline-none cursor-pointer"
                       >
                         <img
@@ -347,8 +361,11 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <button
-                            onClick={() => onNavigateChannel(channel.channel)}
-                            className="font-bold text-gray-900 hover:text-blue-600 transition-colors truncate text-base sm:text-lg focus:outline-none cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigateChannel(channel.channel);
+                            }}
+                            className="font-bold text-gray-900 group-hover:text-blue-600 hover:text-blue-600 transition-colors truncate text-base sm:text-lg focus:outline-none cursor-pointer"
                           >
                             {channel.channel_name}
                           </button>
@@ -380,7 +397,10 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
 
                         <div className="mt-2.5 flex items-center space-x-2 flex-wrap gap-y-1">
                           <button
-                            onClick={() => onNavigateChannel(channel.channel)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigateChannel(channel.channel);
+                            }}
                             className="inline-flex items-center gap-1 bg-purple-100 hover:bg-purple-200 text-purple-800 px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer"
                           >
                             <BarChart2 className="w-3 h-3" />
@@ -389,7 +409,10 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
 
                           {/* 💬 Button to View Comments & Superchats */}
                           <button
-                            onClick={() => setSelectedCommentsChannel(channel)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedCommentsChannel(channel);
+                            }}
                             className="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/60 px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer shadow-2xs hover:shadow-xs"
                           >
                            <span>💬</span>
@@ -443,21 +466,27 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                   <div className="sm:hidden">
                     <div className="flex items-start space-x-3">
                       <button
-                        onClick={() => onNavigateChannel(channel.channel)}
-                        className="shrink-0"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNavigateChannel(channel.channel);
+                        }}
+                        className="shrink-0 cursor-pointer"
                       >
                         <img
                           src={channel.thumb}
                           alt={channel.channel_name}
-                          className="w-12 h-12 rounded-full object-cover border-2 border-gray-200"
+                          className="w-12 h-12 rounded-full object-cover border-2 border-gray-200 group-hover:border-blue-500 transition-colors"
                         />
                       </button>
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between flex-wrap gap-1">
                           <button
-                            onClick={() => onNavigateChannel(channel.channel)}
-                            className="font-bold text-gray-900 text-sm leading-tight text-left"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigateChannel(channel.channel);
+                            }}
+                            className="font-bold text-gray-900 group-hover:text-blue-600 text-sm leading-tight text-left cursor-pointer"
                           >
                             {channel.channel_name}
                           </button>
@@ -506,16 +535,22 @@ export const ChannelsPage: React.FC<ChannelsPageProps> = ({
                           <div className="flex items-center gap-1.5">
                             {/* Button Ver Comments on Mobile */}
                             <button
-                              onClick={() => setSelectedCommentsChannel(channel)}
-                              className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedCommentsChannel(channel);
+                              }}
+                              className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 cursor-pointer"
                             >
                               <MessageSquare className="w-3 h-3" />
                               <span>Comments</span>
                             </button>
 
                             <button
-                              onClick={() => onNavigateChannel(channel.channel)}
-                              className="bg-purple-100 text-purple-800 px-2.5 py-1 rounded-full text-xs font-semibold"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNavigateChannel(channel.channel);
+                              }}
+                              className="bg-purple-100 text-purple-800 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer"
                             >
                               Métricas
                             </button>

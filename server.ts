@@ -1098,7 +1098,7 @@ app.get('/api/streams', async (req: Request, res: Response) => {
         GREATEST(sub.concurrent_viewers, sub.old_viewers, 0)::int AS concurrent_viewers,
         sub.old_viewers,
         COALESCE(NULLIF(v_avg.avg_viewers, 0), sub.old_viewers, sub.concurrent_viewers, 0)::int AS avg_viewers,
-        sub.current_likes, sub.old_likes, sub.scrape_date, sub.start_date, sub.live,
+        sub.current_likes, sub.old_likes, sub.scrape_date, sub.start_date, sub.actual_start, sub.live,
         sub.video_title,
         c.channel, c.channel_name, c.description, c.subs, c.thumb, c.tags, c.twitter, c.type,
         COALESCE(comm.comments_count, 0)::int as comments_count,
@@ -1116,7 +1116,7 @@ app.get('/api/streams', async (req: Request, res: Response) => {
       FROM (
         SELECT DISTINCT ON (video_id)
           video_id, channel_id, concurrent_viewers, old_viewers,
-          current_likes, old_likes, scrape_date, start_date, live,
+          current_likes, old_likes, scrape_date, start_date, actual_start, live,
           COALESCE(video_title, '') AS video_title
         FROM public.live
         WHERE scrape_date >= COALESCE((SELECT MIN(bday)::timestamp FROM last_7_business_days), '${OCT_2026_CUTOFF}'::timestamp)
@@ -1212,7 +1212,7 @@ app.get('/api/streams', async (req: Request, res: Response) => {
       if (eternalChannelIds.length > 0) {
         // Check which eternal channels are currently live
         const liveRes = await p.query(
-          `SELECT l.channel_id, l.concurrent_viewers, l.video_id, l.video_title, l.scrape_date, l.start_date
+          `SELECT l.channel_id, l.concurrent_viewers, l.video_id, l.video_title, l.scrape_date, l.start_date, l.actual_start
            FROM public.live l
            WHERE l.channel_id = ANY($1)
              AND l.live = 'live'
@@ -1620,15 +1620,31 @@ const channelHandler = async (req: Request, res: Response) => {
   }
 
   try {
+    const cleanParam = channelParam.startsWith('@') ? channelParam.substring(1) : channelParam;
+    const withAtParam = channelParam.startsWith('@') ? channelParam : `@${channelParam}`;
+
     // Resolve channel record by handle (@futurock) or channel_id
     const chRes = await p.query(
-      'SELECT * FROM public.channels WHERE LOWER(channel) = LOWER($1) OR channel_id = $1 OR LOWER(channel_name) = LOWER($1) LIMIT 1',
-      [channelParam]
+      `SELECT * FROM public.channels 
+       WHERE LOWER(channel) = LOWER($1) 
+          OR LOWER(channel) = LOWER($2) 
+          OR LOWER(channel) = LOWER($3)
+          OR channel_id = $1 
+          OR channel_id = $2
+          OR LOWER(channel_name) = LOWER($1) 
+          OR LOWER(channel_name) = LOWER($2)
+       LIMIT 1`,
+      [channelParam, cleanParam, withAtParam]
     );
     const channel = chRes.rows[0] || null;
 
     if (!channel) {
       res.status(404).json({ success: false, message: 'Canal no encontrado' });
+      return;
+    }
+
+    if (String(req.query.mode || '') === 'meta') {
+      res.json({ success: true, channel });
       return;
     }
 
@@ -1792,6 +1808,7 @@ const channelHandler = async (req: Request, res: Response) => {
 
       // Fetch first measurement timestamp (MIN(scrape_date)) per video_id so eternal channel captions/ads align to video start
       const eternalVideoFirstMeasurementMap: Record<string, string> = {};
+      const eternalVideoActualStartMap: Record<string, string> = {};
       try {
         const eternalVidIds = Array.from(
           new Set(
@@ -1804,16 +1821,33 @@ const channelHandler = async (req: Request, res: Response) => {
           )
         );
         if (eternalVidIds.length > 0) {
-          const firstMeasRes = await p.query(
-            `SELECT video_id, MIN(scrape_date) AS first_measurement
-             FROM public.minute
-             WHERE channel_id = $1 AND video_id = ANY($2)
-             GROUP BY video_id`,
-            [channelId, eternalVidIds]
-          );
+          const [firstMeasRes, actualStartRes] = await Promise.all([
+            p.query(
+              `SELECT video_id, MIN(scrape_date) AS first_measurement
+               FROM public.minute
+               WHERE channel_id = $1 AND video_id = ANY($2)
+               GROUP BY video_id`,
+              [channelId, eternalVidIds]
+            ),
+            p.query(
+              `SELECT DISTINCT ON (video_id) video_id, actual_start
+               FROM public.live
+               WHERE video_id = ANY($1)
+               ORDER BY video_id, (actual_start IS NOT NULL) DESC, scrape_date DESC`,
+              [eternalVidIds]
+            ).catch(() => ({ rows: [] })),
+          ]);
           for (const row of firstMeasRes.rows || []) {
             if (row.video_id && row.first_measurement) {
               eternalVideoFirstMeasurementMap[row.video_id] = row.first_measurement;
+            }
+          }
+          for (const row of actualStartRes.rows || []) {
+            if (row.video_id && row.actual_start) {
+              eternalVideoActualStartMap[row.video_id] =
+                row.actual_start instanceof Date
+                  ? row.actual_start.toISOString()
+                  : String(row.actual_start);
             }
           }
         }
@@ -1933,6 +1967,7 @@ const channelHandler = async (req: Request, res: Response) => {
           unique_commentators: Number(topLiveGroup.authors_delta || 0),
           start_date: topLiveGroup.start_time,
           video_start_date: eternalVideoFirstMeasurementMap[topLiveGroup.video_id] || topLiveGroup.start_time,
+          actual_start: eternalVideoActualStartMap[topLiveGroup.video_id] || liveRow?.actual_start || null,
           scrape_date: topLiveGroup.end_time,
           data: liveMinutePoints,
           superchats: liveSuperchats,
@@ -2103,6 +2138,7 @@ const channelHandler = async (req: Request, res: Response) => {
           unique_commentators: Number(group.authors_delta || 0),
           start_date: group.start_time,
           video_start_date: eternalVideoFirstMeasurementMap[group.video_id] || group.start_time,
+          actual_start: eternalVideoActualStartMap[group.video_id] || null,
           scrape_date: group.end_time,
           data: streamPoints,
           superchats: showSuperchats,

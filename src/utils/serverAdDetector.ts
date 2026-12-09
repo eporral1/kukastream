@@ -1943,29 +1943,107 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
     return { working, summary: statuses.join(',') };
   };
 
-  // 1) Try stored YouTube OAuth2 (TV Device Sign-In) across TV & TV_SIMPLY
+  // Helper: fetch live TVHTML5 clientVersion & player_id from youtube.com/tv (cached 10 min)
+  const getLiveTvClientConfig = async (): Promise<{
+    clientVersion: string;
+    playerId?: string;
+    visitorData?: string;
+  }> => {
+    const tvUa = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
+    const g: any = globalThis as any;
+    const cached = g.__ytLiveTvConfigCache;
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    let clientVersion = '7.20261206.19.00';
+    let playerId: string | undefined;
+    let visitorData: string | undefined;
+    try {
+      const f = proxyFetch || fetch;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const resp = await f('https://www.youtube.com/tv', {
+        headers: {
+          'User-Agent': tvUa,
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const html = await resp.text();
+        const verM = html.match(/"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"/);
+        if (verM?.[1]) clientVersion = verM[1];
+        const playerM = html.match(/"jsUrl"\s*:\s*"\/s\/player\/([a-zA-Z0-9_-]+)\//);
+        if (playerM?.[1]) playerId = playerM[1];
+        const vdM = html.match(/"VISITOR_DATA"\s*:\s*"([^"]+)"/) || html.match(/"visitorData"\s*:\s*"([^"]+)"/);
+        if (vdM?.[1]) visitorData = vdM[1];
+      }
+    } catch {
+      // keep fallback version
+    }
+    const value = { clientVersion, playerId, visitorData };
+    g.__ytLiveTvConfigCache = { value, expiresAt: Date.now() + 10 * 60 * 1000 };
+    return value;
+  };
+
+  // 1) Try stored YouTube OAuth2 (TV Device Sign-In) across clean TV & OAuth-compatible clients
   try {
     const oauthTokens = await getStoredYouTubeOAuthTokens();
     if (oauthTokens) {
       const tvUa = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
-      for (const ct of [ClientType.TV, ClientType.TV_SIMPLY]) {
+      const liveTv = await getLiveTvClientConfig();
+      const oauthAttempts: Array<{
+        label: string;
+        ct: ClientType;
+        clientArg?: 'TV_EMBEDDED' | 'TV_SIMPLY' | 'WEB' | 'ANDROID';
+        isTv: boolean;
+        usePo: boolean;
+        useLiveTvVersion?: boolean;
+        ua?: string;
+      }> = [
+        { label: `TV(OAuth+Live-${liveTv.clientVersion})`, ct: ClientType.TV, isTv: true, usePo: false, useLiveTvVersion: true, ua: tvUa },
+        { label: `TV(OAuth+Live+PO)`, ct: ClientType.TV, isTv: true, usePo: true, useLiveTvVersion: true, ua: tvUa },
+        { label: 'TV_EMBEDDED(OAuth)', ct: ClientType.TV_EMBEDDED, clientArg: 'TV_EMBEDDED', isTv: true, usePo: true, ua: tvUa },
+        { label: 'TV_SIMPLY(OAuth)', ct: ClientType.TV_SIMPLY, clientArg: 'TV_SIMPLY', isTv: true, usePo: false, ua: tvUa },
+        { label: 'WEB(OAuth+PO)', ct: ClientType.WEB, clientArg: 'WEB', isTv: false, usePo: true },
+      ];
+
+      for (const att of oauthAttempts) {
         try {
-          let yt: Innertube;
-          try {
-            yt = await Innertube.create({
-              retrieve_player: true,
-              generate_session_locally: false,
-              client_type: ct,
-              ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
-            });
-          } catch {
-            yt = await Innertube.create({
-              retrieve_player: true,
-              generate_session_locally: true,
-              client_type: ct,
-              ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
-            });
+          const visitorForAtt = att.usePo && poTokens?.visitorData
+            ? poTokens.visitorData
+            : att.isTv && liveTv.visitorData
+              ? liveTv.visitorData
+              : undefined;
+          const yt = await Innertube.create({
+            retrieve_player: true,
+            generate_session_locally: true,
+            retrieve_innertube_config: false,
+            client_type: att.ct,
+            ...(att.isTv && liveTv.playerId ? { player_id: liveTv.playerId } : {}),
+            ...(att.isTv ? { user_agent: tvUa } : {}),
+            ...(visitorForAtt ? { visitor_data: visitorForAtt } : {}),
+            ...(att.usePo && poTokens?.sessionPoToken ? { po_token: poTokens.sessionPoToken } : {}),
+            ...(proxyFetch ? { fetch: proxyFetch as any } : {}),
+          });
+
+          if (att.isTv && yt.session?.context?.client) {
+            const cc: any = yt.session.context.client;
+            if (att.useLiveTvVersion && liveTv.clientVersion) {
+              cc.clientVersion = liveTv.clientVersion;
+            }
+            cc.userAgent = tvUa;
+            cc.platform = 'TV';
+            cc.osName = 'Linux';
+            cc.osVersion = '';
+            delete cc.browserName;
+            delete cc.browserVersion;
+            delete cc.mainAppWebInfo;
+            delete cc.configInfo;
+            yt.session.user_agent = tvUa;
           }
+
           yt.session.on('update-credentials', (ev: any) => {
             if (ev?.credentials?.access_token && ev?.credentials?.refresh_token) {
               saveYouTubeOAuthTokens({
@@ -1977,14 +2055,19 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
           });
           await yt.session.signIn(buildYouTubeJsOAuth2Tokens(oauthTokens));
 
-          const info = await yt.getBasicInfo(videoId);
+          const basicOpts: any = {};
+          if (att.clientArg) basicOpts.client = att.clientArg;
+          if (att.usePo && (poTokens?.contentPoToken || poTokens?.sessionPoToken)) {
+            basicOpts.po_token = poTokens.contentPoToken || poTokens.sessionPoToken;
+          }
+          const info = await yt.getBasicInfo(videoId, Object.keys(basicOpts).length > 0 ? basicOpts : undefined);
           const status = String(info?.playability_status?.status || 'UNKNOWN').toUpperCase();
           const reason = String(info?.playability_status?.reason || '').trim();
           const picked = await pickDecipheredUrlFromYouTubeJsInfo(yt, info, poTokens);
           if (picked.baseUrls.length > 0) {
             addFallback(picked.urls);
-            const mat = await probeUrlMatrix(picked.baseUrls, ct === ClientType.TV ? tvUa : undefined);
-            diagnostics.push(`${ct}(OAuth): OK (${picked.note}) -> CDN=[${mat.summary}]`);
+            const mat = await probeUrlMatrix(picked.baseUrls, att.ua);
+            diagnostics.push(`${att.label}: OK (${picked.note}) -> CDN=[${mat.summary}]`);
             if (mat.working.length > 0) {
               verifiedUrls.push(...mat.working);
               return {
@@ -1997,9 +2080,9 @@ async function resolveDirectStreamUrlViaInnerTube(videoId: string): Promise<{
             continue;
           }
           if (status === 'LOGIN_REQUIRED') sawLoginRequired = true;
-          diagnostics.push(`${ct}(OAuth): ${status}${reason ? ` - ${reason}` : ''} (${picked.note})`);
+          diagnostics.push(`${att.label}: ${status}${reason ? ` - ${reason}` : ''} (${picked.note})`);
         } catch (err: any) {
-          diagnostics.push(`${ct}(OAuth): ${String(err?.message || err).slice(0, 110)}`);
+          diagnostics.push(`${att.label}: ${String(err?.message || err).slice(0, 120)}`);
         }
       }
     }

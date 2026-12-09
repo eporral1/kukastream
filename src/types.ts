@@ -106,6 +106,7 @@ export interface Stream {
   scrape_date: string;
   start_date?: string;
   video_start_date?: string;
+  actual_start?: string | null;
   start_fixed?: number;
   max_users?: number;
   max_viewers?: number;
@@ -122,6 +123,8 @@ export interface Stream {
   type?: string;
   avg_viewers?: number;
   subs?: number;
+  tags?: string;
+  twitter?: string;
   engagement_score?: number;
   captions?: string;
   has_captions?: boolean;

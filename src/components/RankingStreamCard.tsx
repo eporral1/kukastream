@@ -46,7 +46,16 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
   return (
     <div
       id={stream.video_id}
-      className="bg-white rounded-xl shadow-xs hover:shadow-lg transition-all duration-300 border border-gray-100 overflow-hidden group hover:-translate-y-0.5"
+      onClick={() => onNavigateChannel(stream.channel)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onNavigateChannel(stream.channel);
+        }
+      }}
+      className="bg-white rounded-xl shadow-xs hover:shadow-lg transition-all duration-300 border border-gray-100 overflow-hidden group hover:-translate-y-0.5 cursor-pointer"
     >
       <div className="p-4 md:p-6">
         {/* Desktop Layout */}
@@ -66,6 +75,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
               href={`/channel/${stream.channel}`}
               onClick={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 onNavigateChannel(stream.channel);
               }}
               className="shrink-0 focus:outline-none cursor-pointer"
@@ -85,9 +95,10 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                   href={`/channel/${stream.channel}`}
                   onClick={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     onNavigateChannel(stream.channel);
                   }}
-                  className="text-left font-bold text-gray-900 hover:text-blue-600 transition-colors truncate block max-w-full text-base sm:text-lg focus:outline-none cursor-pointer"
+                  className="text-left font-bold text-gray-900 group-hover:text-blue-600 hover:text-blue-600 transition-colors truncate block max-w-full text-base sm:text-lg focus:outline-none cursor-pointer"
                 >
                   {stream.channel_name}
                 </a>
@@ -103,6 +114,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                   href={`/channel/${stream.channel}`}
                   onClick={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     onNavigateChannel(stream.channel);
                   }}
                   className="bg-purple-100 hover:bg-purple-200 text-purple-800 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors cursor-pointer"
@@ -113,7 +125,10 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
 
                 {onOpenComments && (
                   <button
-                    onClick={() => onOpenComments(stream)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenComments(stream);
+                    }}
                     className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer border border-blue-200/60"
                   >
                     <span>💬</span>
@@ -131,7 +146,10 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
 
                 {superchatsTotal > 0 && (
                   <button
-                    onClick={() => onOpenComments && onOpenComments(stream)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onOpenComments) onOpenComments(stream);
+                    }}
                     className="bg-amber-100 hover:bg-amber-200 text-amber-900 px-2.5 py-0.5 rounded-full text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer border border-amber-300"
                   >
                     <span>💰</span>
@@ -144,6 +162,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                     href={`https://youtube.com/watch?v=${stream.video_id}`}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
                     className="text-[11px] text-gray-400 hover:text-red-600 transition-colors flex items-center gap-0.5"
                   >
                 
@@ -203,8 +222,11 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
 
             {/* Channel Thumbnail */}
             <button
-              onClick={() => onNavigateChannel(stream.channel)}
-              className="shrink-0 focus:outline-none"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigateChannel(stream.channel);
+              }}
+              className="shrink-0 focus:outline-none cursor-pointer"
             >
               <img
                 src={thumbUrl}
@@ -219,8 +241,11 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
             {/* Content */}
             <div className="flex-1 min-w-0">
               <button
-                onClick={() => onNavigateChannel(stream.channel)}
-                className="font-bold text-gray-900 text-sm leading-tight text-left truncate block w-full"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNavigateChannel(stream.channel);
+                }}
+                className="font-bold text-gray-900 group-hover:text-blue-600 text-sm leading-tight text-left truncate block w-full cursor-pointer"
               >
                 {stream.channel_name}
               </button>
@@ -268,8 +293,11 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
 
                 {onOpenComments && (
                   <button
-                    onClick={() => onOpenComments(stream)}
-                    className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-200"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenComments(stream);
+                    }}
+                    className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-200 cursor-pointer"
                   >
                     💬 {formatNumber(commentsCount)} mensajes
                   </button>
@@ -284,8 +312,11 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
                 </span>
 
                 <button
-                  onClick={() => onNavigateChannel(stream.channel)}
-                  className="bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full text-xs font-semibold ml-auto"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigateChannel(stream.channel);
+                  }}
+                  className="bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full text-xs font-semibold ml-auto cursor-pointer"
                 >
                   Métricas
                 </button>

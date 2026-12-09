@@ -505,6 +505,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
+    if (String(req.query.mode || '') === 'meta') {
+      res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+      return res.status(200).json({
+        success: true,
+        channel,
+      });
+    }
+
     const channelId = channel.channel_id;
 
     if (channel.type === 'eternal') {
@@ -676,6 +684,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       // Fetch first measurement timestamp (MIN(scrape_date)) per video_id so eternal channel captions/ads align to video start
       const eternalVideoFirstMeasurementMap: Record<string, string> = {};
+      const eternalVideoActualStartMap: Record<string, string> = {};
       try {
         const eternalVidIds = Array.from(
           new Set(
@@ -688,16 +697,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           )
         );
         if (eternalVidIds.length > 0) {
-          const firstMeasRes = await executeQuery(
-            `SELECT video_id, MIN(scrape_date) AS first_measurement
-             FROM public.minute
-             WHERE channel_id = $1 AND video_id = ANY($2)
-             GROUP BY video_id`,
-            [channelId, eternalVidIds]
-          );
+          const [firstMeasRes, actualStartRes] = await Promise.all([
+            executeQuery(
+              `SELECT video_id, MIN(scrape_date) AS first_measurement
+               FROM public.minute
+               WHERE channel_id = $1 AND video_id = ANY($2)
+               GROUP BY video_id`,
+              [channelId, eternalVidIds]
+            ),
+            executeQuery(
+              `SELECT DISTINCT ON (video_id) video_id, actual_start
+               FROM public.live
+               WHERE video_id = ANY($1)
+               ORDER BY video_id, (actual_start IS NOT NULL) DESC, scrape_date DESC`,
+              [eternalVidIds]
+            ).catch(() => ({ rows: [] })),
+          ]);
           for (const row of firstMeasRes.rows || []) {
             if (row.video_id && row.first_measurement) {
               eternalVideoFirstMeasurementMap[row.video_id] = row.first_measurement;
+            }
+          }
+          for (const row of actualStartRes.rows || []) {
+            if (row.video_id && row.actual_start) {
+              eternalVideoActualStartMap[row.video_id] =
+                row.actual_start instanceof Date
+                  ? row.actual_start.toISOString()
+                  : String(row.actual_start);
             }
           }
         }
@@ -817,6 +843,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           unique_commentators: Number(topLiveGroup.authors_delta || 0),
           start_date: topLiveGroup.start_time,
           video_start_date: eternalVideoFirstMeasurementMap[topLiveGroup.video_id] || topLiveGroup.start_time,
+          actual_start: eternalVideoActualStartMap[topLiveGroup.video_id] || liveRow?.actual_start || null,
           scrape_date: topLiveGroup.end_time,
           data: liveMinutePoints,
           superchats: liveSuperchats,
@@ -987,6 +1014,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           unique_commentators: Number(group.authors_delta || 0),
           start_date: group.start_time,
           video_start_date: eternalVideoFirstMeasurementMap[group.video_id] || group.start_time,
+          actual_start: eternalVideoActualStartMap[group.video_id] || null,
           scrape_date: group.end_time,
           data: streamPoints,
           superchats: showSuperchats,
