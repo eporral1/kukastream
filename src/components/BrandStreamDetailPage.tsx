@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Stream, MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
-import { formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds } from '../utils/dateFilter';
+import { formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime } from '../utils/dateFilter';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { StreamLineChart } from './StreamLineChart';
 import { VideoAdsAnalysis } from './VideoAdsPanel';
@@ -269,11 +269,13 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
                     <span>
                       Fecha de emisión:{' '}
                       <strong className="font-semibold text-gray-700">
-                        {formatArgentinaDateTime(detail.stream.start_date || detail.stream.scrape_date)}
+                        {detail.channel?.type === 'eternal' || detail.stream.type === 'eternal'
+                          ? formatArgentinaDateTime(detail.stream.start_date || detail.stream.scrape_date)
+                          : formatUtcToArgentinaDateTime(detail.stream.start_date || detail.stream.scrape_date)}
                       </strong>
                     </span>
                   </span>
-                  <span
+                  {/*<span
                     className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
                     title={`live.actual_start: ${detail.stream.actual_start || 'NULL'} | start_date: ${detail.stream.start_date || '-'} | video_start_date: ${detail.stream.video_start_date || '-'}`}
                   >
@@ -291,7 +293,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
                         ? ` · Start: ${formatArgentinaDateTimeWithSeconds(detail.stream.start_date)}`
                         : ''}
                     </span>
-                  </span>
+                  </span>*/}
                   {Number(detail.stream.superchats_total) > 0 && (
                     <>
                       <span className="text-gray-300">·</span>
