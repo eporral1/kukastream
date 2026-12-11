@@ -164,13 +164,13 @@ interface HomeV2PageProps {
 }
 
 const NAV_ITEMS = [
-  { label: 'Home', path: '/v2/', isActive: true },
-  { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
-  { label: 'Canales', path: '/v2/channels', isActive: false },
-  { label: 'Streams', path: '/streams', isActive: false },
-  { label: 'Superchats', path: '/superchats', isActive: false },
-  { label: 'Face-Off', path: '/face-off', isActive: false },
+  { label: 'Home', path: '/', isActive: true },
+  { label: 'Marcas', path: '/brands/ranking', isActive: false },
+  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
+  { label: 'Canales', path: '/channels', isActive: false },
+  // { label: 'Streams', path: '/streams', isActive: false },
+  // { label: 'Superchats', path: '/superchats', isActive: false },
+  // { label: 'Face-Off', path: '/face-off', isActive: false },
 ];
 
 const INITIAL_VISIBLE_ROWS = 12;
@@ -444,8 +444,8 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
             className="flex items-center justify-between gap-4 bg-[#0E0E0E] rounded-full py-2.5 pr-3 pl-5 sm:pl-7"
           >
             <a
-              href="/v2/"
-              onClick={(e) => handleNavClick(e, '/v2/')}
+              href="/"
+              onClick={(e) => handleNavClick(e, '/')}
               className="flex items-center gap-2.5 text-white font-bold text-[19px] sm:text-[20px] tracking-[-0.01em] whitespace-nowrap shrink-0"
             >
               <span
@@ -539,10 +539,11 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
               <span>Auditoría de pauta para agencias y marcas</span>
             </div>
 
-            <h1 className="mt-5 text-[42px] sm:text-[56px] xl:text-[68px] leading-[1.02] font-bold tracking-[-0.02em] text-[#111111]">
-              El PNT salió al aire.
-              <br />
-              ¿Cuántos estaban mirando?
+            <h1 className="mt-5 text-[clamp(28px,6.8vw,46px)] lg:text-[clamp(34px,3.55vw,52px)] leading-[1.06] font-bold tracking-[-0.025em] text-[#111111]">
+              <span className="block">El PNT salió al aire.</span>
+              <span className="block sm:whitespace-nowrap">
+                ¿<span className="text-[#FF6A13]">Cuántos</span> estaban mirando?
+              </span>
             </h1>
 
             <p className="mt-[22px] text-[18px] sm:text-[21px] leading-[1.45] text-[#444444] max-w-[560px]">
@@ -564,7 +565,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
               </a>
 
               <a
-                href="/v2/brands/ranking"
+                href="/brands/ranking"
                 onClick={(e) => {
                   e.preventDefault();
                   trackEvent('brands_hero_cta_ranking');
@@ -664,7 +665,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                     </div>
 
                     <a
-                      href={`/v2/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                      href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
                       onClick={(e) => {
                         e.preventDefault();
                         trackEvent('open_brand_stream_detail', {
@@ -685,7 +686,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                         const isMatchedAd =
                           heroBrandMatch?.streamKey === heroSample.stream_key &&
                           heroBrandMatch.adId === ad.id;
-                        const adDetailHref = `/v2/brands/${encodeURIComponent(heroSample.stream_key)}?brand=${encodeURIComponent(ad.brand)}&t=${Math.floor(ad.start_sec)}`;
+                        const adDetailHref = `/brands/${encodeURIComponent(heroSample.stream_key)}?brand=${encodeURIComponent(ad.brand)}&t=${Math.floor(ad.start_sec)}`;
 
                         return (
                           <a
@@ -731,7 +732,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
 
                 <div className="flex items-center justify-between gap-3 flex-wrap pt-0.5">
                   <a
-                    href={`/v2/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                    href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
                     onClick={(e) => {
                       e.preventDefault();
                       trackEvent('open_brand_stream_detail', {
@@ -1024,8 +1025,8 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                   const isLive = liveVideoIds.has(stream.video_id);
                   const activeBrandFilter = selectedBrand !== 'all' ? selectedBrand : undefined;
                   const detailHref = activeBrandFilter
-                    ? `/v2/brands/${encodeURIComponent(stream.stream_key)}?brand=${encodeURIComponent(activeBrandFilter)}`
-                    : `/v2/brands/${encodeURIComponent(stream.stream_key)}`;
+                    ? `/brands/${encodeURIComponent(stream.stream_key)}?brand=${encodeURIComponent(activeBrandFilter)}`
+                    : `/brands/${encodeURIComponent(stream.stream_key)}`;
 
                   const brandsPreview = (stream.unique_brands || []).slice(0, 3);
                   const extraBrandsCount = Math.max(

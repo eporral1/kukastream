@@ -255,7 +255,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
 
         {detail?.channel && (
           <a
-            href={`/channel/${detail.channel.channel}`}
+            href={`/old/channel/${detail.channel.channel}`}
             onClick={(e) => {
               e.preventDefault();
               onNavigateChannel(detail.channel.channel);
@@ -319,7 +319,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
           <div className="pb-4 border-b border-gray-100">
             <div className="flex items-start gap-3.5">
               <a
-                href={`/channel/${detail.channel.channel}`}
+                href={`/old/channel/${detail.channel.channel}`}
                 onClick={(e) => {
                   e.preventDefault();
                   onNavigateChannel(detail.channel.channel);
@@ -338,7 +338,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-gray-500 mb-1">
                   <a
-                    href={`/channel/${detail.channel.channel}`}
+                    href={`/old/channel/${detail.channel.channel}`}
                     onClick={(e) => {
                       e.preventDefault();
                       onNavigateChannel(detail.channel.channel);

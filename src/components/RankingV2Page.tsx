@@ -15,13 +15,13 @@ import { trackEvent } from '../utils/analytics';
 type LiveRankingSort = 'viewers' | 'chat_users_pct';
 
 const NAV_ITEMS = [
-  { label: 'Home', path: '/v2/', isActive: false },
-  { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: true },
-  { label: 'Canales', path: '/v2/channels', isActive: false },
-  { label: 'Streams', path: '/streams', isActive: false },
-  { label: 'Superchats', path: '/superchats', isActive: false },
-  { label: 'Face-Off', path: '/face-off', isActive: false },
+  { label: 'Home', path: '/', isActive: false },
+  { label: 'Marcas', path: '/brands/ranking', isActive: false },
+  { label: 'Ranking en vivo', path: '/ranking', isActive: true },
+  { label: 'Canales', path: '/channels', isActive: false },
+  // { label: 'Streams', path: '/streams', isActive: false },
+  // { label: 'Superchats', path: '/superchats', isActive: false },
+  // { label: 'Face-Off', path: '/face-off', isActive: false },
 ];
 
 const SORT_OPTIONS: Array<{ id: LiveRankingSort; label: string }> = [
@@ -227,8 +227,8 @@ export const RankingV2Page: React.FC<RankingV2PageProps> = ({
             className="flex items-center justify-between gap-4 bg-[#0E0E0E] rounded-full py-2.5 pr-3 pl-5 sm:pl-7"
           >
             <a
-              href="/v2/"
-              onClick={(e) => handleNavClick(e, '/v2/')}
+              href="/"
+              onClick={(e) => handleNavClick(e, '/')}
               className="flex items-center gap-2.5 text-white font-bold text-[19px] sm:text-[20px] tracking-[-0.01em] whitespace-nowrap shrink-0"
             >
               <span
@@ -576,7 +576,7 @@ export const RankingV2Page: React.FC<RankingV2PageProps> = ({
 
                         {/* Channel Avatar */}
                         <a
-                          href={`/v2/channel/${stream.channel}`}
+                          href={`/channel/${stream.channel}`}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -592,7 +592,7 @@ export const RankingV2Page: React.FC<RankingV2PageProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2.5 flex-wrap">
                             <a
-                              href={`/v2/channel/${stream.channel}`}
+                              href={`/channel/${stream.channel}`}
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -756,7 +756,7 @@ export const RankingV2Page: React.FC<RankingV2PageProps> = ({
                       className="bg-white rounded-[22px] border-2 border-transparent hover:bg-[#FAF7F3] hover:border-[#E4E0DA] transition-colors px-4 py-4 sm:px-6 sm:py-[18px] cursor-pointer grid grid-cols-[56px_minmax(0,1fr)] lg:grid-cols-[64px_minmax(0,1fr)_210px_210px] gap-x-4 gap-y-3 lg:gap-[18px] items-center group"
                     >
                       <a
-                        href={`/v2/channel/${stream.channel}`}
+                        href={`/channel/${stream.channel}`}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -771,7 +771,7 @@ export const RankingV2Page: React.FC<RankingV2PageProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2.5 flex-wrap">
                           <a
-                            href={`/v2/channel/${stream.channel}`}
+                            href={`/channel/${stream.channel}`}
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();

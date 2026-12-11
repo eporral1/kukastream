@@ -455,7 +455,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
               </button>*/}
               {onNavigateBrandsRanking && (
                 <a
-                  href="/brands/ranking"
+                  href="/old/brands/ranking"
                   onClick={(e) => {
                     e.preventDefault();
                     trackEvent('brands_hero_cta_ranking');
@@ -633,7 +633,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                       {/* Emission Mini Header */}
                       <div className="px-5 py-4 sm:px-6 sm:py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-4">
                         <a
-                          href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                          href={`/old/brands/${encodeURIComponent(heroSample.stream_key)}`}
                           onClick={(e) => {
                             e.preventDefault();
                             trackEvent('open_brand_stream_detail', {
@@ -671,7 +671,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                         </a>
 
                         <a
-                          href={`/brands/${encodeURIComponent(heroSample.stream_key)}`}
+                          href={`/old/brands/${encodeURIComponent(heroSample.stream_key)}`}
                           onClick={(e) => {
                             e.preventDefault();
                             trackEvent('open_brand_stream_detail', {

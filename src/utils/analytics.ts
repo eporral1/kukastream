@@ -65,9 +65,15 @@ export function trackEvent(
  * Devuelve el título formateado "<SITE_NAME> - <SECCIÓN>" según la ruta actual
  */
 export function getSectionTitle(pathname: string, channelName?: string): { title: string; section: string } {
-  const cleanPath = (pathname || '/').split('?')[0];
+  const rawPath = (pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  const cleanPath =
+    rawPath === '/old'
+      ? '/'
+      : rawPath.startsWith('/old/')
+      ? rawPath.slice('/old'.length) || '/'
+      : rawPath;
 
-  if (cleanPath === '/channels' || cleanPath === '/v2/channels') {
+  if (cleanPath === '/channels') {
     return { title: `${SITE_NAME} - Canales`, section: 'Canales' };
   }
   if (cleanPath === '/streams') {
@@ -97,9 +103,8 @@ export function getSectionTitle(pathname: string, channelName?: string): { title
   if (cleanPath === '/contacto' || cleanPath === '/contact') {
     return { title: `${SITE_NAME} - Contacto`, section: 'Contacto' };
   }
-  if (cleanPath.startsWith('/channel/') || cleanPath.startsWith('/v2/channel/')) {
-    const prefix = cleanPath.startsWith('/v2/channel/') ? '/v2/channel/' : '/channel/';
-    const fallbackHandle = decodeURIComponent(cleanPath.replace(prefix, ''));
+  if (cleanPath.startsWith('/channel/')) {
+    const fallbackHandle = decodeURIComponent(cleanPath.replace('/channel/', ''));
     const label = channelName || fallbackHandle || 'Canal';
     return { title: `${SITE_NAME} - ${label}`, section: `Canal: ${label}` };
   }

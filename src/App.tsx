@@ -22,6 +22,7 @@ import { BrandStreamDetailV2Page } from './components/BrandStreamDetailV2Page';
 import { RankingV2Page } from './components/RankingV2Page';
 import { ChannelsV2Page } from './components/ChannelsV2Page';
 import { ChannelDetailV2Page } from './components/ChannelDetailV2Page';
+import { ContactV2Page } from './components/ContactV2Page';
 import { Medicion2Page } from './components/Medicion2Page';
 import { Footer } from './components/Footer';
 import { CategoryTag, Stream, Channel } from './types';
@@ -224,10 +225,24 @@ export default function App({ initialData }: AppProps) {
     }
   }, [resolvedInitialData]);
 
-  // Initial fetch on /ranking & /v2/ranking & category change
+  // Redirect legacy /v2 and /v2/* bookmarks cleanly to root / and /*
+  useEffect(() => {
+    const [rawPathname = '/', qs = ''] = (currentPath || '/').split('?');
+    const norm = rawPathname.replace(/\/+$/, '') || '/';
+    if (norm === '/v2' || norm.startsWith('/v2/')) {
+      const targetPathname = norm === '/v2' ? '/' : norm.slice('/v2'.length) || '/';
+      const targetPath = qs ? `${targetPathname}?${qs}` : targetPathname;
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(window.history.state, '', targetPath);
+      }
+      setCurrentPath(targetPath);
+    }
+  }, [currentPath]);
+
+  // Initial fetch on /ranking & /old/ranking & category change
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath === '/ranking' || cleanPath === '/v2/ranking') {
+    if (cleanPath === '/ranking' || cleanPath === '/old/ranking') {
       fetchLiveData(
         Boolean(resolvedInitialData?.isPrerendered && (resolvedInitialData?.streams?.length || 0) > 0)
       );
@@ -237,15 +252,18 @@ export default function App({ initialData }: AppProps) {
   // Only fetch channels in App.tsx if user opens /face-off directly and channelsList is empty
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath.startsWith('/face-off') && channelsList.length === 0) {
+    if (
+      (cleanPath.startsWith('/face-off') || cleanPath.startsWith('/old/face-off')) &&
+      channelsList.length === 0
+    ) {
       fetchChannelsData();
     }
   }, [currentPath, channelsList.length, fetchChannelsData]);
 
-  // Real Database Polling on /ranking & /v2/ranking every 5 minutes
+  // Real Database Polling on /ranking & /old/ranking every 5 minutes
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (!autoRefresh || (cleanPath !== '/ranking' && cleanPath !== '/v2/ranking')) return;
+    if (!autoRefresh || (cleanPath !== '/ranking' && cleanPath !== '/old/ranking')) return;
 
     const interval = setInterval(() => {
       fetchLiveData(true); // background silent update
@@ -260,9 +278,14 @@ export default function App({ initialData }: AppProps) {
     setIsRefreshing(true);
     setIsDbErrorDismissed(false);
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath === '/ranking' || cleanPath === '/v2/ranking') {
+    if (cleanPath === '/ranking' || cleanPath === '/old/ranking') {
       fetchLiveData(false);
-    } else if (cleanPath === '/channels' || cleanPath.startsWith('/face-off')) {
+    } else if (
+      cleanPath === '/channels' ||
+      cleanPath === '/old/channels' ||
+      cleanPath.startsWith('/face-off') ||
+      cleanPath.startsWith('/old/face-off')
+    ) {
       fetchChannelsData().finally(() => setIsRefreshing(false));
     } else {
       setIsRefreshing(false);
@@ -420,39 +443,58 @@ export default function App({ initialData }: AppProps) {
     };
   }, [currentPath]);
   const isHome2 = normalizedPath === '/home2';
-  const isHomeV2 = normalizedPath === '/v2';
-  const isRankingV2 = normalizedPath === '/v2/ranking';
-  const isChannelsV2 = normalizedPath === '/v2/channels';
-  const isBrandsRankingV2 = normalizedPath === '/v2/brands/ranking';
-  const isBrandStreamDetailV2 =
-    normalizedPath.startsWith('/v2/brands/') &&
-    normalizedPath !== '/v2/brands/ranking' &&
-    normalizedPath.length > '/v2/brands/'.length;
-  const currentBrandStreamKeyV2 = isBrandStreamDetailV2
-    ? decodeURIComponent(normalizedPath.slice('/v2/brands/'.length))
-    : null;
   const isMedicion2 = normalizedPath === '/medicion2';
-  const isBrandsList =
+
+  // Legacy v1 routes live under /old/*
+  const isOldRoute = normalizedPath === '/old' || normalizedPath.startsWith('/old/');
+  const oldInnerPath = isOldRoute ? normalizedPath.slice('/old'.length) || '/' : null;
+  const oldPrefix = isOldRoute ? '/old' : '';
+  const effectiveSubPath = oldInnerPath ?? normalizedPath;
+
+  // Primary root routes (new design)
+  const isHomeV2 =
     normalizedPath === '/' ||
     normalizedPath === '/brands' ||
     normalizedPath === '/index.html' ||
     normalizedPath === '/home';
-  const isBrandsRanking = normalizedPath === '/brands/ranking';
-  const isLiveRanking = normalizedPath === '/ranking';
-  const isBrandStreamDetail =
+  const isRankingV2 = normalizedPath === '/ranking';
+  const isChannelsV2 = normalizedPath === '/channels';
+  const isBrandsRankingV2 = normalizedPath === '/brands/ranking';
+  const isBrandStreamDetailV2 =
     normalizedPath.startsWith('/brands/') &&
     normalizedPath !== '/brands/ranking' &&
     normalizedPath.length > '/brands/'.length;
-  const currentBrandStreamKey = isBrandStreamDetail
+  const currentBrandStreamKeyV2 = isBrandStreamDetailV2
     ? decodeURIComponent(normalizedPath.slice('/brands/'.length))
     : null;
+  const isChannelDetailV2 = normalizedPath.startsWith('/channel/');
+  const isContactV2 = normalizedPath === '/contacto' || normalizedPath === '/contact';
 
-  const isChannelDetail = normalizedPath.startsWith('/channel/');
-  const isChannelDetailV2 = normalizedPath.startsWith('/v2/channel/');
-  const currentChannelIdentifier = isChannelDetail
+  // Legacy v1 routes under /old/*
+  const isBrandsList =
+    oldInnerPath === '/' ||
+    oldInnerPath === '/brands' ||
+    oldInnerPath === '/index.html' ||
+    oldInnerPath === '/home';
+  const isBrandsRanking = oldInnerPath === '/brands/ranking';
+  const isLiveRanking = oldInnerPath === '/ranking';
+  const isOldChannels = oldInnerPath === '/channels';
+  const isBrandStreamDetail = Boolean(
+    oldInnerPath &&
+      oldInnerPath.startsWith('/brands/') &&
+      oldInnerPath !== '/brands/ranking' &&
+      oldInnerPath.length > '/brands/'.length
+  );
+  const currentBrandStreamKey =
+    isBrandStreamDetail && oldInnerPath
+      ? decodeURIComponent(oldInnerPath.slice('/brands/'.length))
+      : null;
+  const isChannelDetail = Boolean(oldInnerPath && oldInnerPath.startsWith('/channel/'));
+
+  const currentChannelIdentifier = isChannelDetailV2
     ? decodeURIComponent(normalizedPath.replace('/channel/', '')).toLowerCase()
-    : isChannelDetailV2
-    ? decodeURIComponent(normalizedPath.replace('/v2/channel/', '')).toLowerCase()
+    : isChannelDetail && oldInnerPath
+    ? decodeURIComponent(oldInnerPath.replace('/channel/', '')).toLowerCase()
     : null;
 
   const currentChannel = useMemo(() => {
@@ -564,7 +606,7 @@ export default function App({ initialData }: AppProps) {
     const cleanPath = (currentPath || '/').split('?')[0];
     let routeDesc: string | undefined = undefined;
 
-    if ((cleanPath === '/channels' || cleanPath === '/v2/channels') && channelsList.length > 0) {
+    if ((cleanPath === '/channels' || cleanPath === '/old/channels') && channelsList.length > 0) {
       const names = Array.from(
         new Set(
           channelsList
@@ -600,7 +642,7 @@ export default function App({ initialData }: AppProps) {
     );
 
     const normalizedClean = (cleanPath || '/').replace(/\/+$/, '') || '/';
-    if (normalizedClean === '/home2' || normalizedClean === '/v2') {
+    if (normalizedClean === '/home2' || normalizedClean === '/') {
       updateSeoMeta({
         title: `${SITE_NAME} - Auditoría de pauta en streaming`,
         description:
@@ -615,10 +657,10 @@ export default function App({ initialData }: AppProps) {
     }
   }, [currentPath, currentChannel, isChannelDetail, isChannelDetailV2, channelsList, streams, recentStreams]);
 
-  // Update /ranking & /v2/ranking meta description with visible channel names and broadcast titles
+  // Update /ranking & /old/ranking meta description with visible channel names and broadcast titles
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath !== '/ranking' && cleanPath !== '/v2/ranking') return;
+    if (cleanPath !== '/ranking' && cleanPath !== '/old/ranking') return;
 
     const visibleLive = sortedLiveStreams.slice(0, 10);
     const visibleRecent = recentStreams;
@@ -684,10 +726,10 @@ export default function App({ initialData }: AppProps) {
             params.set('t', String(Math.floor(options.seekSec)));
           }
           const qs = params.toString();
-          navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+          navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
         }}
-        onNavigateBrandsRanking={() => navigate('/v2/brands/ranking')}
-        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateBrandsRanking={() => navigate('/brands/ranking')}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -711,9 +753,9 @@ export default function App({ initialData }: AppProps) {
             params.set('t', String(Math.floor(options.seekSec)));
           }
           const qs = params.toString();
-          navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+          navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
         }}
-        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -737,7 +779,7 @@ export default function App({ initialData }: AppProps) {
           dbError={dbError}
           onRefresh={handleManualRefresh}
           onNavigate={navigate}
-          onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+          onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
           onOpenComments={(s) => setSelectedCommentsStream(s)}
           onNavigateContact={(reason) =>
             navigate(
@@ -766,7 +808,7 @@ export default function App({ initialData }: AppProps) {
         channels={channelsList}
         onChannelsLoaded={setChannelsList}
         onNavigate={navigate}
-        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -784,10 +826,10 @@ export default function App({ initialData }: AppProps) {
         key={currentChannel.channel_id || currentChannel.channel}
         channel={currentChannel}
         liveStream={currentChannelLiveStream}
-        onBack={() => navigate('/v2/ranking')}
+        onBack={() => navigate('/ranking')}
         onNavigate={navigate}
         onNavigateBrandStream={(streamKey) =>
-          navigate(`/v2/brands/${encodeURIComponent(streamKey)}`)
+          navigate(`/brands/${encodeURIComponent(streamKey)}`)
         }
         onNavigateContact={(reason) =>
           navigate(
@@ -807,9 +849,9 @@ export default function App({ initialData }: AppProps) {
         streamKey={currentBrandStreamKeyV2}
         initialBrand={brandQueryParam}
         initialSeekSec={seekQueryParam}
-        onBack={() => navigate('/v2/')}
+        onBack={() => navigate('/')}
         onNavigate={navigate}
-        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -817,6 +859,22 @@ export default function App({ initialData }: AppProps) {
               : '/contacto'
           )
         }
+      />
+    );
+  }
+
+  if (isContactV2) {
+    return (
+      <ContactV2Page
+        initialReason={
+          new URLSearchParams(
+            currentPath.includes('?') ? currentPath.split('?')[1] : ''
+          ).get('motivo') === 'reporte'
+            ? 'Reporte de audiencia'
+            : undefined
+        }
+        onNavigate={navigate}
+        onBack={handleContactBack}
       />
     );
   }
@@ -903,13 +961,13 @@ export default function App({ initialData }: AppProps) {
           )}
 
           {/* Route: Streams Ranking (Top 10 por video_id) */}
-          {normalizedPath === '/streams' ? (
+          {effectiveSubPath === '/streams' ? (
             <StreamsPage
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
-              onNavigateContact={() => navigate('/contacto')}
+              onNavigateChannel={(handle) => navigate(`${oldPrefix}/channel/${handle}`)}
+              onNavigateContact={() => navigate(`${oldPrefix}/contacto`)}
             />
-          ) : normalizedPath === '/channels' ? (
-            /* Route: Canales Directory */
+          ) : isOldChannels ? (
+            /* Route: Legacy Canales Directory (/old/channels) */
             <ChannelsPage
               channels={channelsList}
               onChannelsLoaded={setChannelsList}
@@ -917,30 +975,30 @@ export default function App({ initialData }: AppProps) {
                 const qs = hasChannelAdminToken()
                   ? `?token=${encodeURIComponent(CHANNEL_ADMIN_TOKEN)}`
                   : '';
-                navigate(`/channel/${handle}${qs}`);
+                navigate(`/old/channel/${handle}${qs}`);
               }}
-              onNavigateContact={() => navigate('/contacto')}
+              onNavigateContact={() => navigate('/old/contacto')}
             />
-          ) : normalizedPath === '/superchats' ? (
+          ) : effectiveSubPath === '/superchats' ? (
             /* Route: Superchats Ranking */
             <SuperchatsRankingPage
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateChannel={(handle) => navigate(`${oldPrefix}/channel/${handle}`)}
               onOpenStreamComments={(streamStub) => setSelectedCommentsStream(streamStub as any)}
-              onNavigateContact={() => navigate('/contacto')}
+              onNavigateContact={() => navigate(`${oldPrefix}/contacto`)}
             />
-          ) : normalizedPath === '/usuarios' || normalizedPath === '/comentaristas' || normalizedPath === '/bots' ? (
+          ) : effectiveSubPath === '/usuarios' || effectiveSubPath === '/comentaristas' || effectiveSubPath === '/bots' ? (
             /* Route: Cross-Chat Commentators & Bot Analysis */
             <CrossChatUsersPage
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateChannel={(handle) => navigate(`${oldPrefix}/channel/${handle}`)}
             />
-          ) : normalizedPath.startsWith('/face-off') ? (
+          ) : effectiveSubPath.startsWith('/face-off') ? (
             /* Route: Face-Off (Head-to-head comparison) */
             <FaceOffPage
               channelsList={channelsList}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateChannel={(handle) => navigate(`${oldPrefix}/channel/${handle}`)}
             />
           ) : isBrandsList ? (
-            /* Route: Brands B2B Landing & Measured Streams List */
+            /* Route: Legacy Brands B2B Landing & Measured Streams List (/old) */
             <BrandsPage
               initialBrand={brandQueryParam}
               onNavigateBrandStream={(streamKey, options) => {
@@ -950,23 +1008,23 @@ export default function App({ initialData }: AppProps) {
                   params.set('t', String(Math.floor(options.seekSec)));
                 }
                 const qs = params.toString();
-                navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+                navigate(`/old/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
               }}
-              onNavigateBrandsRanking={() => navigate('/brands/ranking')}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateBrandsRanking={() => navigate('/old/brands/ranking')}
+              onNavigateChannel={(handle) => navigate(`/old/channel/${handle}`)}
               onNavigateContact={(reason) =>
                 navigate(
                   reason === 'Reporte de audiencia'
-                    ? '/contacto?motivo=reporte'
-                    : '/contacto'
+                    ? '/old/contacto?motivo=reporte'
+                    : '/old/contacto'
                 )
               }
             />
           ) : isBrandsRanking ? (
-            /* Route: Consolidated Brands & PNTs Ranking */
+            /* Route: Legacy Consolidated Brands & PNTs Ranking (/old/brands/ranking) */
             <BrandsRankingPage
               initialBrand={brandQueryParam}
-              onBack={() => navigate('/')}
+              onBack={() => navigate('/old')}
               onNavigateBrandStream={(streamKey, options) => {
                 const params = new URLSearchParams();
                 if (options?.brand) params.set('brand', options.brand);
@@ -974,21 +1032,21 @@ export default function App({ initialData }: AppProps) {
                   params.set('t', String(Math.floor(options.seekSec)));
                 }
                 const qs = params.toString();
-                navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+                navigate(`/old/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
               }}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateChannel={(handle) => navigate(`/old/channel/${handle}`)}
             />
           ) : isBrandStreamDetail && currentBrandStreamKey ? (
-            /* Route: Individual Measured Emission Detail */
+            /* Route: Legacy Individual Measured Emission Detail (/old/brands/:key) */
             <BrandStreamDetailPage
               key={currentBrandStreamKey}
               streamKey={currentBrandStreamKey}
               initialBrand={brandQueryParam}
               initialSeekSec={seekQueryParam}
-              onBack={() => navigate('/')}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onBack={() => navigate('/old')}
+              onNavigateChannel={(handle) => navigate(`/old/channel/${handle}`)}
             />
-          ) : normalizedPath === '/contacto' || normalizedPath === '/contact' ? (
+          ) : effectiveSubPath === '/contacto' || effectiveSubPath === '/contact' ? (
             /* Route: Contact Page */
             <ContactPage
               initialReason={
@@ -1001,23 +1059,23 @@ export default function App({ initialData }: AppProps) {
               onBack={handleContactBack}
             />
           ) : isChannelDetail && currentChannel ? (
-            /* Route: Channel Detail */
+            /* Route: Legacy Channel Detail (/old/channel/:id) */
             <ChannelDetailPage
               key={currentChannel.channel_id || currentChannel.channel}
               channel={currentChannel}
               liveStream={currentChannelLiveStream}
-              onBack={() => navigate('/ranking')}
+              onBack={() => navigate('/old/ranking')}
               onNavigateBrandStream={(streamKey) => {
                 const params = new URLSearchParams(
                   typeof window !== 'undefined' ? window.location.search : ''
                 );
                 const token = params.get('token');
                 const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-                navigate(`/brands/${encodeURIComponent(streamKey)}${qs}`);
+                navigate(`/old/brands/${encodeURIComponent(streamKey)}${qs}`);
               }}
             />
           ) : isLiveRanking ? (
-            /* Route: Ranking En Vivo (/ranking) */
+            /* Route: Legacy Ranking En Vivo (/old/ranking) */
             <div>
               <HeroSection
                 totalLiveViewers={totalLiveViewers}
@@ -1026,7 +1084,7 @@ export default function App({ initialData }: AppProps) {
                 totalSuperchatsArs={totalSuperchatsArs}
                 lastUpdate={lastUpdate}
                 isLoading={isLoadingStreams && streams.length === 0}
-                onExploreChannels={() => navigate('/channels')}
+                onExploreChannels={() => navigate('/old/channels')}
                 onScrollToLive={() => {
                   const el = document.getElementById('live');
                   el?.scrollIntoView({ behavior: 'smooth' });
@@ -1117,13 +1175,13 @@ export default function App({ initialData }: AppProps) {
                         key={stream.video_id}
                         stream={stream}
                         index={idx}
-                        onNavigateChannel={(channel) => navigate(`/channel/${channel}`)}
+                        onNavigateChannel={(channel) => navigate(`/old/channel/${channel}`)}
                         onOpenComments={(s) => setSelectedCommentsStream(s)}
                       />
                     ))}
                     <div className="pt-2 flex justify-center">
                       <button
-                        onClick={() => navigate('/contacto')}
+                        onClick={() => navigate('/old/contacto')}
                         className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-sm transition-colors cursor-pointer"
                       >
                         Ver más
@@ -1168,24 +1226,24 @@ export default function App({ initialData }: AppProps) {
                       return (
                         <div
                           key={stream.video_id}
-                          onClick={() => navigate(`/channel/${stream.channel}`)}
+                          onClick={() => navigate(`/old/channel/${stream.channel}`)}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              navigate(`/channel/${stream.channel}`);
+                              navigate(`/old/channel/${stream.channel}`);
                             }
                           }}
                           className="bg-white/90 rounded-xl p-4 sm:p-5 border border-gray-200/80 shadow-2xs hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group"
                         >
                           <div className="flex items-start sm:items-center space-x-3.5 min-w-0 flex-1">
                             <a
-                              href={`/channel/${stream.channel}`}
+                              href={`/old/channel/${stream.channel}`}
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                navigate(`/channel/${stream.channel}`);
+                                navigate(`/old/channel/${stream.channel}`);
                               }}
                               className="shrink-0 focus:outline-none cursor-pointer"
                             >
@@ -1201,11 +1259,11 @@ export default function App({ initialData }: AppProps) {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <a
-                                  href={`/channel/${stream.channel}`}
+                                  href={`/old/channel/${stream.channel}`}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    navigate(`/channel/${stream.channel}`);
+                                    navigate(`/old/channel/${stream.channel}`);
                                   }}
                                   className="font-bold text-gray-900 text-sm sm:text-base group-hover:text-blue-600 hover:text-blue-600 transition-colors text-left"
                                 >
@@ -1223,11 +1281,11 @@ export default function App({ initialData }: AppProps) {
                               </p>
                               <div className="flex items-center gap-2 mt-2.5 flex-wrap">
                                 <a
-                                  href={`/channel/${stream.channel}`}
+                                  href={`/old/channel/${stream.channel}`}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    navigate(`/channel/${stream.channel}`);
+                                    navigate(`/old/channel/${stream.channel}`);
                                   }}
                                   className="bg-purple-100 hover:bg-purple-200 text-purple-800 px-2.5 py-0.5 rounded-full text-xs font-semibold transition-colors cursor-pointer"
                                 >
@@ -1328,10 +1386,10 @@ export default function App({ initialData }: AppProps) {
                       </p>
                     </div>
                     <a
-                      href="/channels"
+                      href="/old/channels"
                       onClick={(e) => {
                         e.preventDefault();
-                        navigate('/channels');
+                        navigate('/old/channels');
                       }}
                       className="text-xs font-semibold text-blue-600 hover:text-blue-700"
                     >
@@ -1342,10 +1400,10 @@ export default function App({ initialData }: AppProps) {
                     {channelsList.slice(0, 16).map((ch, idx) => (
                       <a
                         key={`${ch.channel_id || 'ch'}-${ch.channel || ''}-${idx}`}
-                        href={`/channel/${ch.channel}`}
+                        href={`/old/channel/${ch.channel}`}
                         onClick={(e) => {
                           e.preventDefault();
-                          navigate(`/channel/${ch.channel}`);
+                          navigate(`/old/channel/${ch.channel}`);
                         }}
                         className="bg-white/80 hover:bg-white rounded-lg p-3 border border-gray-200/70 hover:border-blue-300 transition-all flex items-center gap-2.5 shadow-2xs"
                       >
@@ -1379,15 +1437,15 @@ export default function App({ initialData }: AppProps) {
                   params.set('t', String(Math.floor(options.seekSec)));
                 }
                 const qs = params.toString();
-                navigate(`/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+                navigate(`${oldPrefix}/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
               }}
-              onNavigateBrandsRanking={() => navigate('/brands/ranking')}
-              onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+              onNavigateBrandsRanking={() => navigate(`${oldPrefix}/brands/ranking`)}
+              onNavigateChannel={(handle) => navigate(`${oldPrefix}/channel/${handle}`)}
               onNavigateContact={(reason) =>
                 navigate(
                   reason === 'Reporte de audiencia'
-                    ? '/contacto?motivo=reporte'
-                    : '/contacto'
+                    ? `${oldPrefix}/contacto?motivo=reporte`
+                    : `${oldPrefix}/contacto`
                 )
               }
             />

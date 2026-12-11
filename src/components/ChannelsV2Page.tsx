@@ -21,13 +21,13 @@ import { registerChannelsInCache } from '../utils/channelCache';
 type ChannelSortOption = 'viewers' | 'chat_users';
 
 const NAV_ITEMS = [
-  { label: 'Home', path: '/v2/', isActive: false },
-  { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
-  { label: 'Canales', path: '/v2/channels', isActive: true },
-  { label: 'Streams', path: '/streams', isActive: false },
-  { label: 'Superchats', path: '/superchats', isActive: false },
-  { label: 'Face-Off', path: '/face-off', isActive: false },
+  { label: 'Home', path: '/', isActive: false },
+  { label: 'Marcas', path: '/brands/ranking', isActive: false },
+  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
+  { label: 'Canales', path: '/channels', isActive: true },
+  // { label: 'Streams', path: '/streams', isActive: false },
+  // { label: 'Superchats', path: '/superchats', isActive: false },
+  // { label: 'Face-Off', path: '/face-off', isActive: false },
 ];
 
 const SORT_OPTIONS: Array<{ id: ChannelSortOption; label: string }> = [
@@ -264,8 +264,8 @@ export const ChannelsV2Page: React.FC<ChannelsV2PageProps> = ({
             className="flex items-center justify-between gap-4 bg-[#0E0E0E] rounded-full py-2.5 pr-3 pl-5 sm:pl-7"
           >
             <a
-              href="/v2/"
-              onClick={(e) => handleNavClick(e, '/v2/')}
+              href="/"
+              onClick={(e) => handleNavClick(e, '/')}
               className="flex items-center gap-2.5 text-white font-bold text-[19px] sm:text-[20px] tracking-[-0.01em] whitespace-nowrap shrink-0"
             >
               <span
@@ -565,7 +565,7 @@ export const ChannelsV2Page: React.FC<ChannelsV2PageProps> = ({
 
                         {/* Channel Avatar */}
                         <a
-                          href={`/v2/channel/${channel.channel}`}
+                          href={`/channel/${channel.channel}`}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -581,7 +581,7 @@ export const ChannelsV2Page: React.FC<ChannelsV2PageProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2.5 flex-wrap">
                             <a
-                              href={`/v2/channel/${channel.channel}`}
+                              href={`/channel/${channel.channel}`}
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();

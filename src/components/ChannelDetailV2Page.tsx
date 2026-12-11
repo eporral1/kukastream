@@ -58,13 +58,13 @@ interface ChannelDetailV2PageProps {
 }
 
 const NAV_ITEMS = [
-  { label: 'Home', path: '/v2/', isActive: false },
-  { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
-  { label: 'Canales', path: '/v2/channels', isActive: true },
-  { label: 'Streams', path: '/streams', isActive: false },
-  { label: 'Superchats', path: '/superchats', isActive: false },
-  { label: 'Face-Off', path: '/face-off', isActive: false },
+  { label: 'Home', path: '/', isActive: false },
+  { label: 'Marcas', path: '/brands/ranking', isActive: false },
+  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
+  { label: 'Canales', path: '/channels', isActive: true },
+  // { label: 'Streams', path: '/streams', isActive: false },
+  // { label: 'Superchats', path: '/superchats', isActive: false },
+  // { label: 'Face-Off', path: '/face-off', isActive: false },
 ];
 
 const SHOW_AVG_METRICS = false;
@@ -603,7 +603,7 @@ export const ChannelDetailV2Page: React.FC<ChannelDetailV2PageProps> = ({
         : null;
     const brandTokenQs = tokenParam ? `?token=${encodeURIComponent(tokenParam)}` : '';
     const brandHref = brandStreamKey
-      ? `/v2/brands/${encodeURIComponent(brandStreamKey)}${brandTokenQs}`
+      ? `/brands/${encodeURIComponent(brandStreamKey)}${brandTokenQs}`
       : '';
     const isDownloadingCaptions = captionsMeta?.status === 'downloading';
     const hasCachedCaptions = Boolean(
@@ -809,8 +809,8 @@ export const ChannelDetailV2Page: React.FC<ChannelDetailV2PageProps> = ({
             className="flex items-center justify-between gap-4 bg-[#0E0E0E] rounded-full py-2.5 pr-3 pl-5 sm:pl-7"
           >
             <a
-              href="/v2/"
-              onClick={(e) => handleNavClick(e, '/v2/')}
+              href="/"
+              onClick={(e) => handleNavClick(e, '/')}
               className="flex items-center gap-2.5 text-white font-bold text-[19px] sm:text-[20px] tracking-[-0.01em] whitespace-nowrap shrink-0"
             >
               <span
@@ -898,7 +898,7 @@ export const ChannelDetailV2Page: React.FC<ChannelDetailV2PageProps> = ({
           {/* BACK PILL & LOADING INDICATOR */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <a
-              href="/v2/ranking"
+              href="/ranking"
               onClick={(e) => {
                 e.preventDefault();
                 onBack();

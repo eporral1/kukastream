@@ -24,6 +24,17 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isAdmin = hasChannelAdminToken();
 
+  const isOldContext = currentPath === '/old' || currentPath.startsWith('/old/');
+  const basePrefix = isOldContext ? '/old' : '';
+  const activeSubPath = isOldContext ? currentPath.slice('/old'.length) || '/' : currentPath;
+  const homeHref = basePrefix || '/';
+  const brandsRankingHref = `${basePrefix}/brands/ranking`;
+  const rankingHref = `${basePrefix}/ranking`;
+  const channelsHref = `${basePrefix}/channels`;
+  const streamsHref = `${basePrefix}/streams`;
+  const superchatsHref = `${basePrefix}/superchats`;
+  const faceOffHref = `${basePrefix}/face-off`;
+
   const handleNav = (path: string) => {
     onNavigate(path);
     setMobileMenuOpen(false);
@@ -36,10 +47,10 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Logo + Title */}
           <div className="flex items-center space-x-3">
             <a
-              href="/"
+              href={homeHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/');
+                handleNav(homeHref);
               }}
               className="flex items-center space-x-3 text-left focus:outline-none group"
             >
@@ -56,15 +67,15 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Nav Links */}
             <nav className="hidden md:flex items-center space-x-2 lg:space-x-4" aria-label="Navegación principal">
               <a
-                href="/"
+                href={homeHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/');
+                  handleNav(homeHref);
                 }}
                 className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
-                  currentPath === '/' ||
-                  currentPath === '/brands' ||
-                  (currentPath.startsWith('/brands/') && currentPath !== '/brands/ranking')
+                  activeSubPath === '/' ||
+                  activeSubPath === '/brands' ||
+                  (activeSubPath.startsWith('/brands/') && activeSubPath !== '/brands/ranking')
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -72,13 +83,13 @@ export const Header: React.FC<HeaderProps> = ({
                 Home
               </a>
               <a
-                href="/brands/ranking"
+                href={brandsRankingHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/brands/ranking');
+                  handleNav(brandsRankingHref);
                 }}
                 className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
-                  currentPath === '/brands/ranking'
+                  activeSubPath === '/brands/ranking'
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -86,13 +97,13 @@ export const Header: React.FC<HeaderProps> = ({
                 Marcas
               </a>
               <a
-                href="/ranking"
+                href={rankingHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/ranking');
+                  handleNav(rankingHref);
                 }}
                 className={`font-medium transition-colors px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 ${
-                  currentPath === '/ranking'
+                  activeSubPath === '/ranking'
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -101,13 +112,13 @@ export const Header: React.FC<HeaderProps> = ({
               </a>
             
               <a
-                href="/channels"
+                href={channelsHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/channels');
+                  handleNav(channelsHref);
                 }}
                 className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm ${
-                  currentPath === '/channels'
+                  activeSubPath === '/channels'
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -115,13 +126,13 @@ export const Header: React.FC<HeaderProps> = ({
                 Canales
               </a>
               <a
-                href="/streams"
+                href={streamsHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/streams');
+                  handleNav(streamsHref);
                 }}
                 className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm ${
-                  currentPath === '/streams'
+                  activeSubPath === '/streams'
                     ? 'text-blue-600 bg-blue-50 font-semibold'
                     : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
                 }`}
@@ -129,13 +140,13 @@ export const Header: React.FC<HeaderProps> = ({
                 Streams
               </a>
               <a
-                href="/superchats"
+                href={superchatsHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/superchats');
+                  handleNav(superchatsHref);
                 }}
                 className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 ${
-                  currentPath === '/superchats'
+                  activeSubPath === '/superchats'
                     ? 'text-amber-800 bg-amber-50 font-bold border border-amber-200 shadow-2xs'
                     : 'text-gray-700 hover:text-amber-600 hover:bg-gray-50'
                 }`}
@@ -143,29 +154,14 @@ export const Header: React.FC<HeaderProps> = ({
                 <DollarSign className="w-4 h-4 text-amber-500" />
                 <span>Superchats</span>
               </a>
-              {/*<a
-                href="/usuarios"
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleNav('/usuarios');
-                }}
-                className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 ${
-                  currentPath === '/usuarios' || currentPath === '/comentaristas' || currentPath === '/bots'
-                    ? 'text-indigo-800 bg-indigo-50 font-bold border border-indigo-200 shadow-2xs'
-                    : 'text-gray-700 hover:text-indigo-600 hover:bg-gray-50'
-                }`}
-              >
-                <Bot className="w-4 h-4 text-indigo-500" />
-                <span>Usuarios</span>
-              </a>*/}
               <a
-                href="/face-off"
+                href={faceOffHref}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNav('/face-off');
+                  handleNav(faceOffHref);
                 }}
                 className={`font-medium transition-colors px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 ${
-                  currentPath.startsWith('/face-off')
+                  activeSubPath.startsWith('/face-off')
                     ? 'text-indigo-700 bg-indigo-50 font-bold border border-indigo-200 shadow-2xs'
                     : 'text-gray-700 hover:text-indigo-600 hover:bg-gray-50'
                 }`}
@@ -251,15 +247,15 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Navegación móvil"
           >
             <a
-              href="/"
+              href={homeHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/');
+                handleNav(homeHref);
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/' ||
-                currentPath === '/brands' ||
-                (currentPath.startsWith('/brands/') && currentPath !== '/brands/ranking')
+                activeSubPath === '/' ||
+                activeSubPath === '/brands' ||
+                (activeSubPath.startsWith('/brands/') && activeSubPath !== '/brands/ranking')
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
@@ -267,13 +263,13 @@ export const Header: React.FC<HeaderProps> = ({
               Home
             </a>
             <a
-              href="/brands/ranking"
+              href={brandsRankingHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/brands/ranking');
+                handleNav(brandsRankingHref);
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/brands/ranking'
+                activeSubPath === '/brands/ranking'
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
@@ -281,13 +277,13 @@ export const Header: React.FC<HeaderProps> = ({
               Marcas
             </a>
             <a
-              href="/ranking"
+              href={rankingHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/ranking');
+                handleNav(rankingHref);
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/ranking'
+                activeSubPath === '/ranking'
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
@@ -295,13 +291,13 @@ export const Header: React.FC<HeaderProps> = ({
               Ranking en vivo
             </a>
             <a
-              href="/channels"
+              href={channelsHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/channels');
+                handleNav(channelsHref);
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/channels'
+                activeSubPath === '/channels'
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
@@ -309,13 +305,13 @@ export const Header: React.FC<HeaderProps> = ({
               Canales
             </a>
             <a
-              href="/streams"
+              href={streamsHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/streams');
+                handleNav(streamsHref);
               }}
               className={`w-full text-left block px-3 py-2 rounded-lg font-medium text-sm transition-colors ${
-                currentPath === '/streams'
+                activeSubPath === '/streams'
                   ? 'text-blue-600 bg-blue-50 font-semibold'
                   : 'text-gray-700 hover:text-blue-600 hover:bg-gray-50'
               }`}
@@ -323,13 +319,13 @@ export const Header: React.FC<HeaderProps> = ({
               Streams
             </a>
             <a
-              href="/superchats"
+              href={superchatsHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/superchats');
+                handleNav(superchatsHref);
               }}
               className={`w-full text-left px-3 py-2 rounded-lg font-medium text-sm flex items-center gap-1.5 transition-colors ${
-                currentPath === '/superchats'
+                activeSubPath === '/superchats'
                   ? 'text-amber-800 bg-amber-50 font-bold border border-amber-200 shadow-2xs'
                   : 'text-gray-700 hover:text-amber-600 hover:bg-gray-50'
               }`}
@@ -338,13 +334,13 @@ export const Header: React.FC<HeaderProps> = ({
               <span>Superchats</span>
             </a>
             <a
-              href="/face-off"
+              href={faceOffHref}
               onClick={(e) => {
                 e.preventDefault();
-                handleNav('/face-off');
+                handleNav(faceOffHref);
               }}
               className={`w-full text-left px-3 py-2 rounded-lg font-medium text-sm flex items-center gap-1.5 transition-colors ${
-                currentPath.startsWith('/face-off')
+                activeSubPath.startsWith('/face-off')
                   ? 'text-indigo-700 bg-indigo-50 font-bold border border-indigo-200 shadow-2xs'
                   : 'text-gray-700 hover:text-indigo-600 hover:bg-gray-50'
               }`}

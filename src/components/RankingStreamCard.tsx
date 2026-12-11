@@ -72,7 +72,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
           {/* Channel Info */}
           <div className="flex items-center space-x-4 flex-1 min-w-0">
             <a
-              href={`/channel/${stream.channel}`}
+              href={`/old/channel/${stream.channel}`}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -92,7 +92,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <a
-                  href={`/channel/${stream.channel}`}
+                  href={`/old/channel/${stream.channel}`}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -111,7 +111,7 @@ export const RankingStreamCard: React.FC<RankingStreamCardProps> = ({
               </p>
               <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                 <a
-                  href={`/channel/${stream.channel}`}
+                  href={`/old/channel/${stream.channel}`}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();

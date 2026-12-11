@@ -53,7 +53,7 @@ export const StreamCommentsModal: React.FC<StreamCommentsModalProps> = ({
       ? allowAnalyzeAds
       : typeof window !== 'undefined' &&
         (window.location.pathname.startsWith('/channel/') ||
-          window.location.pathname.startsWith('/v2/channel/')) &&
+          window.location.pathname.startsWith('/old/channel/')) &&
         hasChannelAdminToken();
   const [activeTab, setActiveTab] = useState<ModalNavTab>('comments');
   const [filter, setFilter] = useState<FilterTab>('all');
