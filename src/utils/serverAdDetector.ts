@@ -1,5 +1,4 @@
-// [COMENTADO] Reemplazado por OpenAI Vision (gpt-4.1-mini) para análisis de frames:
-// import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import http from 'http';
@@ -10,6 +9,7 @@ import { promisify } from 'util';
 import { Innertube, ClientType } from 'youtubei.js';
 import { getPool, executeQuery } from './serverDb.ts';
 import { getVideoCaptions, VideoCaptionCue } from './serverVideoCaptions.ts';
+import { utcToArgentinaWallClockMs } from './dateFilter.ts';
 import {
   ensureYouTubeJsEvaluator,
   mintYouTubePoTokens,
@@ -234,12 +234,105 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
-const OPENAI_PNT_DEFAULT_MODELS = [
-  'gpt-4.1-mini',
-  'gpt-4o-mini',
-  'gpt-4.1-nano',
-  'gpt-4.1',
+/*
+ * [COMENTADO] Modelos de OpenAI para detección de PNTs:
+ * const OPENAI_PNT_DEFAULT_MODELS = [
+ *   'gpt-4.1-mini',
+ *   'gpt-4o-mini',
+ *   'gpt-4.1-nano',
+ *   'gpt-4.1',
+ * ];
+ */
+// Ordered from highest-capability Gemini Flash down to lighter / higher-quota fallbacks
+const GEMINI_PNT_DEFAULT_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
 ];
+
+const geminiModelCooldownUntil = new Map<string, number>();
+const geminiUnavailableModels = new Set<string>();
+
+function extractGeminiErrorDetails(err: any): { msg: string; status: number | null } {
+  const rawStatus = err?.status ?? err?.code ?? err?.error?.code;
+  const numStatus = Number(rawStatus);
+  const status = Number.isFinite(numStatus) && numStatus >= 100 && numStatus < 600 ? numStatus : null;
+  const msg = String(err?.message || err);
+  return { msg, status };
+}
+
+function isHardQuotaExhaustedError(msg: string): boolean {
+  return /PerDay|daily|limit:\s*0|quotaValue["']?\s*:\s*["']?0\b|free_tier|billing|exceeded your current quota|QUOTA_EXCEEDED/i.test(
+    msg
+  );
+}
+
+function isModelUnavailableError(msg: string, status?: number | null): boolean {
+  return (
+    status === 404 ||
+    /\b404\b|NOT_FOUND|not found|not supported|deprecated|no longer available/i.test(msg)
+  );
+}
+
+function markGeminiModelQuotaExhausted(
+  model: string,
+  errMsg: string,
+  localQuotaExhausted: Set<string>
+): void {
+  localQuotaExhausted.add(model);
+  const cooldownMs = isHardQuotaExhaustedError(errMsg) ? 30 * 60 * 1000 : 3 * 60 * 1000;
+  geminiModelCooldownUntil.set(model, Date.now() + cooldownMs);
+}
+
+function buildGeminiModelsToTry(
+  candidateModels: string[],
+  workingModel: string | null,
+  permanentlyFailedModels: Set<string>,
+  quotaExhaustedModels: Set<string>
+): string[] {
+  const now = Date.now();
+  const primary: string[] = [];
+  const cooledDown: string[] = [];
+
+  const isUnavailable = (m: string) =>
+    permanentlyFailedModels.has(m) || geminiUnavailableModels.has(m);
+
+  const isOnCooldown = (m: string) => {
+    if (quotaExhaustedModels.has(m)) return true;
+    const until = geminiModelCooldownUntil.get(m);
+    if (!until) return false;
+    if (now >= until) {
+      geminiModelCooldownUntil.delete(m);
+      return false;
+    }
+    return true;
+  };
+
+  const orderedCandidates: string[] = [];
+  if (workingModel && !isUnavailable(workingModel) && !isOnCooldown(workingModel)) {
+    orderedCandidates.push(workingModel);
+  }
+  for (const candidate of candidateModels) {
+    if (!orderedCandidates.includes(candidate)) {
+      orderedCandidates.push(candidate);
+    }
+  }
+
+  for (const m of orderedCandidates) {
+    if (isUnavailable(m)) continue;
+    if (isOnCooldown(m)) {
+      cooledDown.push(m);
+    } else {
+      primary.push(m);
+    }
+  }
+
+  if (primary.length > 0) return primary;
+  if (cooledDown.length > 0) return cooledDown;
+  return [...candidateModels];
+}
 
 interface TimedWord {
   t: number;
@@ -547,10 +640,333 @@ function refineAdTimestampsWithCues(params: {
 }
 
 /**
- * Runs OpenAI Chat Completions over micro-timestamped YouTube captions to detect PNTs,
+ * Runs Gemini (@google/genai) over micro-timestamped YouTube captions to detect PNTs,
  * sponsors, spots, and mentions, repairing broken ASR phrases/brands and snapping timestamps
  * to exact cue/word timing.
  */
+async function detectAdsWithGemini(
+  rawCues: VideoCaptionCue[],
+  videoTitle?: string,
+  signal?: AbortSignal
+): Promise<{ ads: DetectedAd[]; model: string }> {
+  if (signal?.aborted) {
+    throw new Error('ANALYSIS_ABORTED');
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new Error(
+      'No hay una clave GEMINI_API_KEY configurada en Secrets (ni en variables de entorno de Vercel) para detectar PNTs con Gemini.'
+    );
+  }
+
+  const cues = cleanAndDedupeCues(rawCues);
+  const blocks = buildMicroTimestampedBlocks(cues);
+  const wordTimeline = buildWordTimeline(cues);
+  const envModel = (process.env.GEMINI_ADS_MODEL || '').trim();
+  const candidateModels = Array.from(
+    new Set([...(envModel ? [envModel] : []), ...GEMINI_PNT_DEFAULT_MODELS])
+  );
+
+  if (blocks.length === 0) {
+    return { ads: [], model: candidateModels[0] };
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  // Partition into large chunks (~180,000 chars) with a 3-block overlap so most broadcasts finish in 1-2 calls
+  const MAX_CHUNK_CHARS = 180000;
+  const OVERLAP_BLOCKS = 3;
+  const segments: MicroBlock[][] = [];
+  let startBlockIdx = 0;
+
+  while (startBlockIdx < blocks.length) {
+    const curSeg: MicroBlock[] = [];
+    let curChars = 0;
+    let i = startBlockIdx;
+    while (i < blocks.length) {
+      const lineLen = blocks[i].promptLine.length + 1;
+      if (curSeg.length > 0 && curChars + lineLen > MAX_CHUNK_CHARS) {
+        break;
+      }
+      curSeg.push(blocks[i]);
+      curChars += lineLen;
+      i += 1;
+    }
+    segments.push(curSeg);
+    if (i >= blocks.length) break;
+    startBlockIdx = Math.max(startBlockIdx + 1, i - OVERLAP_BLOCKS);
+  }
+
+  let workingModel: string | null = null;
+  const permanentlyFailedModels = new Set<string>();
+  const quotaExhaustedModels = new Set<string>();
+  const allAds: DetectedAd[] = [];
+  const modelErrors: string[] = [];
+
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      ads: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            brand: { type: Type.STRING },
+            category: { type: Type.STRING },
+            ad_type: {
+              type: Type.STRING,
+              enum: ['PNT', 'Spot / Tanda', 'Auspicio', 'Mención / Chivo'],
+            },
+            start_sec: { type: Type.INTEGER },
+            end_sec: { type: Type.INTEGER },
+            anchor_phrase: { type: Type.STRING },
+            excerpt: { type: Type.STRING },
+            confidence: { type: Type.STRING, enum: ['alta', 'media'] },
+          },
+          required: [
+            'brand',
+            'category',
+            'ad_type',
+            'start_sec',
+            'end_sec',
+            'anchor_phrase',
+            'excerpt',
+            'confidence',
+          ],
+        },
+      },
+    },
+    required: ['ads'],
+  };
+
+  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+    if (signal?.aborted) {
+      throw new Error('ANALYSIS_ABORTED');
+    }
+
+    const segBlocks = segments[segIdx];
+    const transcriptText = segBlocks.map((b) => b.promptLine).join('\n');
+    const minSec = segBlocks[0].startSec;
+    const maxSec = segBlocks[segBlocks.length - 1].endSec;
+
+    const systemPrompt = `Sos un auditor experto en pauta publicitaria y PNT (publicidad no tradicional) de programas de streaming y radio de Argentina.
+Tu tarea tiene dos pilares críticos:
+1) RECONSTRUIR SUBTÍTULOS ROTOS: los subtítulos automáticos de YouTube suelen llegar cortados, sin puntuación, con palabras partidas o distorsionadas fonéticamente. Usá tu criterio lingüístico y el contexto publicitario (cuotas, código de descuento, QR, app, link en la descripción, nos acompaña, gracias a, presenta, envíos) para completar frases truncadas e identificar correctamente la marca real (ej: "bet son"/"ver son" -> Betsson; "merca pago"/"mercado pablo" -> Mercado Pago; "u ala"/"guala" -> Ualá; "be play"/"display" en contexto de apuestas -> bplay; "pedilo ya"/"pido ya" -> PedidosYa; "este la artois" -> Stella Artois; "personal pei" -> Personal Pay; "naranja equis" -> Naranja X; "cetro hogar" -> Cetrogar; "fabrega" en contexto de electro -> Frávega; "tuenti"/"cuenta dni"/"modo"/"macro"/"galicia"/"codere"/"betwarrior"/"quilmes"/"heineken"/"shell"/"axion"/"speed"/"mostaza"/"tiendamia"/"despegar"/"osde"/"swiss medical").
+2) SINCRONISMO EXACTO DE TIMESTAMP: cada línea incluye marcas inline [XXXs] cada ~5 segundos y al inicio del bloque. Debés ubicar start_sec en el segundo EXACTO [XXXs] donde comienza la mención publicitaria o introducción del sponsor (NUNCA al principio del bloque si antes estaban hablando de otro tema), y copiar en anchor_phrase las primeras 3 a 7 palabras literales del subtítulo justo donde arranca esa mención.`;
+
+    const userPrompt = `Analizá el siguiente tramo de transcripción (${minSec}s a ${maxSec}s)${
+      videoTitle ? ` del programa "${videoTitle}"` : ''
+    } y detectá TODOS los anuncios comerciales reales (PNT, auspicios, spots/tandas, menciones comerciales/chivos, códigos de descuento, QR promocionales, sorteos con marca o pauta oficial).
+
+REGLAS ESTRICTAS:
+1. NO marques noticias, columnas periodísticas, economía, política ni charlas cotidianas donde se nombre una empresa sin intención publicitaria (ej: hablar en una noticia sobre YPF, Aerolíneas Argentinas, Banco Central o Mercado Libre NO es un anuncio).
+2. "brand": nombre limpio y normalizado de la marca real (corrigiendo errores fonéticos del subtítulo roto).
+3. "category": rubro breve (Fintech / Bancos, Apuestas, Delivery, Bebidas, Telecomunicaciones, Retail, Salud, Automotriz, Turismo, Gobierno / Pauta, Eventos / Shows, Tecnología, Alimentos, Energía / Combustible, Otros).
+4. "ad_type": exactamente uno de "PNT", "Spot / Tanda", "Auspicio", "Mención / Chivo".
+5. "start_sec": entero en segundos sacado de la etiqueta [XXXs] más cercana al inicio REAL del anuncio (entre ${minSec} y ${maxSec}).
+6. "end_sec": entero en segundos sacado de la etiqueta [XXXs] donde termina el anuncio (mayor que start_sec).
+7. "anchor_phrase": copiá textualmente (sin corregir errores de ortografía) entre 3 y 7 palabras consecutivas tal como figuran en el subtítulo justo en el arranque de la mención o donde nombran la marca, para alinear el timestamp al segundo exacto.
+8. "excerpt": frase publicitaria breve (máx. 180 caracteres), completando y corrigiendo si el subtítulo vino medio roto para que se lea claro el mensaje de la marca.
+9. "confidence": "alta" o "media".
+10. Si no hay ningún anuncio en este tramo, devolvé {"ads": []}.
+
+TRANSCRIPCIÓN:
+${transcriptText}`;
+
+    const modelsToTry = buildGeminiModelsToTry(
+      candidateModels,
+      workingModel,
+      permanentlyFailedModels,
+      quotaExhaustedModels
+    );
+
+    let segSuccess = false;
+
+    for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+      const model = modelsToTry[mIdx];
+      const hasFallback = mIdx < modelsToTry.length - 1;
+      const maxAttempts = hasFallback ? 2 : 3;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (signal?.aborted) {
+          throw new Error('ANALYSIS_ABORTED');
+        }
+
+        try {
+          const isGemini4 = /^gemini-4-/i.test(model);
+          const response = await raceWithAbort(
+            ai.models.generateContent({
+              model,
+              contents: userPrompt,
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema,
+                ...(isGemini4 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              },
+            }),
+            signal
+          );
+
+          const rawText = String(response.text || '').trim();
+          if (!rawText) {
+            modelErrors.push(`${model}: respuesta vacía`);
+            break;
+          }
+
+          const cleanedJson = rawText
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+          const parsed = JSON.parse(cleanedJson);
+          const list: any[] = Array.isArray(parsed?.ads) ? parsed.ads : [];
+          workingModel = model;
+          segSuccess = true;
+
+          for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            const brand = String(item?.brand || '').trim();
+            const excerpt = String(item?.excerpt || '').replace(/\s+/g, ' ').trim();
+            const anchorPhrase = String(item?.anchor_phrase || '').replace(/\s+/g, ' ').trim();
+            if (!brand || !excerpt) continue;
+
+            const aligned = refineAdTimestampsWithCues({
+              rawStartSec: Number(item.start_sec ?? minSec),
+              rawEndSec: Number(item.end_sec ?? Number(item.start_sec ?? minSec) + 20),
+              brand,
+              anchorPhrase,
+              wordTimeline,
+              minSec,
+              maxSec,
+            });
+
+            allAds.push({
+              id: `ad-${segIdx}-${i}-${aligned.startSec}`,
+              brand,
+              category: String(item.category || 'Otros').trim(),
+              ad_type: normalizeAdType(item.ad_type),
+              start_sec: aligned.startSec,
+              end_sec: aligned.endSec,
+              duration_sec: Math.max(5, aligned.endSec - aligned.startSec),
+              excerpt: excerpt.slice(0, 220),
+              confidence: String(item.confidence || '').toLowerCase() === 'media' ? 'media' : 'alta',
+              source: 'transcript',
+            });
+          }
+          break;
+        } catch (err: any) {
+          if (signal?.aborted || err?.message === 'ANALYSIS_ABORTED') {
+            throw new Error('ANALYSIS_ABORTED');
+          }
+          const { msg: errMsg, status: errStatus } = extractGeminiErrorDetails(err);
+          if (/API_KEY_INVALID|PERMISSION_DENIED|\b401\b/i.test(errMsg) || errStatus === 401 || errStatus === 403) {
+            throw new Error(
+              `Gemini API Key inválida o rechazada (${errMsg.slice(0, 180)}). Verificá GEMINI_API_KEY en Settings > Secrets.`
+            );
+          }
+
+          if (isModelUnavailableError(errMsg, errStatus)) {
+            permanentlyFailedModels.add(model);
+            geminiUnavailableModels.add(model);
+            if (workingModel === model) workingModel = null;
+            modelErrors.push(`${model}: ${errMsg.slice(0, 160)}`);
+            console.warn(`[adDetector/Gemini] ${model} unavailable on seg ${segIdx}: ${errMsg.slice(0, 180)}`);
+            break;
+          }
+
+          if (isQuotaOrRateLimitError(errMsg, errStatus)) {
+            if (hasFallback) {
+              markGeminiModelQuotaExhausted(model, errMsg, quotaExhaustedModels);
+              if (workingModel === model) workingModel = null;
+              modelErrors.push(`${model} (sin quota): ${errMsg.slice(0, 140)}`);
+              console.warn(
+                `[adDetector/Gemini] ${model} quota/rate-limit on seg ${segIdx}, falling back to lower model: ${modelsToTry[mIdx + 1]}`
+              );
+              break;
+            }
+            if (attempt < maxAttempts && !isHardQuotaExhaustedError(errMsg)) {
+              const backoffMs = attempt * 1500 + Math.floor(Math.random() * 400);
+              console.warn(
+                `[adDetector/Gemini] ${model} (last model) rate-limited on seg ${segIdx}, retrying in ${backoffMs}ms...`
+              );
+              await sleepWithAbort(backoffMs, signal);
+              continue;
+            }
+            markGeminiModelQuotaExhausted(model, errMsg, quotaExhaustedModels);
+            if (workingModel === model) workingModel = null;
+            modelErrors.push(`${model} (sin quota): ${errMsg.slice(0, 140)}`);
+            break;
+          }
+
+          if (isServerOverloadedError(errMsg) && attempt < maxAttempts) {
+            const backoffMs = attempt * 1200 + Math.floor(Math.random() * 400);
+            console.warn(
+              `[adDetector/Gemini] ${model} transient error on seg ${segIdx}, retrying in ${backoffMs}ms...`
+            );
+            await sleepWithAbort(backoffMs, signal);
+            continue;
+          }
+
+          modelErrors.push(`${model}: ${errMsg.slice(0, 160)}`);
+          if (workingModel === model) workingModel = null;
+          console.warn(`[adDetector/Gemini] ${model} failed on seg ${segIdx}:`, errMsg.slice(0, 180));
+          break;
+        }
+      }
+
+      if (segSuccess) break;
+    }
+
+    if (!segSuccess) {
+      const detail = modelErrors.slice(-4).join(' | ');
+      throw new Error(
+        detail
+          ? `No se pudieron detectar PNTs con Gemini: ${detail}`
+          : 'No se pudieron detectar PNTs con Gemini en este tramo.'
+      );
+    }
+  }
+
+  // Deduplicate overlapping chunk hits & sort chronologically
+  allAds.sort((a, b) => a.start_sec - b.start_sec);
+  const deduped: DetectedAd[] = [];
+  for (const ad of allAds) {
+    const prev = deduped[deduped.length - 1];
+    const prevKey = prev ? normalizeBrandKey(prev.brand) : '';
+    const curKey = normalizeBrandKey(ad.brand);
+    const sameBrand =
+      Boolean(prevKey && curKey) &&
+      (prevKey === curKey || prevKey.includes(curKey) || curKey.includes(prevKey));
+    if (prev && sameBrand && ad.start_sec <= prev.end_sec + 25) {
+      prev.start_sec = Math.min(prev.start_sec, ad.start_sec);
+      prev.end_sec = Math.max(prev.end_sec, ad.end_sec);
+      prev.duration_sec = Math.max(5, prev.end_sec - prev.start_sec);
+      if (ad.confidence === 'alta') prev.confidence = 'alta';
+      if (ad.excerpt.length > prev.excerpt.length) prev.excerpt = ad.excerpt;
+    } else {
+      deduped.push({
+        ...ad,
+        id: `ad-${deduped.length}-${ad.start_sec}`,
+      });
+    }
+  }
+
+  return { ads: deduped, model: workingModel || candidateModels[0] };
+}
+
+/*
+ * ============================================================================
+ * [COMENTADO] Implementación con OpenAI para detectar PNTs en subtítulos.
+ * Se dejó comentada a pedido para volver a usar Gemini (@google/genai).
+ * ============================================================================
 async function detectAdsWithOpenAI(
   rawCues: VideoCaptionCue[],
   videoTitle?: string,
@@ -872,6 +1288,7 @@ ${transcriptText}`;
 
   return { ads: deduped, model: workingModel || candidateModels[0] };
 }
+*/
 
 function finalizeResult(
   videoId: string,
@@ -1000,6 +1417,47 @@ export async function updateVideoAdsClockOffset(
       console.warn('[adDetector] Could not update clock_offset_sec:', err);
       return { updated: false, clock_offset_sec: safeOffset };
     }
+  });
+}
+
+/**
+ * Shifts `public.live.start_date` for a given video_id by an integer number of hours (e.g. -1 or +1)
+ * and returns the newly persisted ISO timestamp.
+ */
+export async function adjustStreamStartDateHours(
+  videoId: string,
+  deltaHours: number
+): Promise<{ updated: boolean; start_date: string | null }> {
+  const cleanVideoId = String(videoId || '').trim();
+  const safeDelta = Math.max(-24, Math.min(24, Math.round(Number(deltaHours) || 0)));
+  if (!cleanVideoId || safeDelta === 0) {
+    return { updated: false, start_date: null };
+  }
+
+  return withVideoWriteLock(cleanVideoId, async () => {
+    const res: any = await executeQuery(
+      `WITH updated AS (
+         UPDATE public.live
+         SET start_date = start_date + ($2 * INTERVAL '1 hour')
+         WHERE video_id = $1
+           AND start_date IS NOT NULL
+         RETURNING start_date, scrape_date
+       )
+       SELECT start_date
+       FROM updated
+       ORDER BY scrape_date DESC
+       LIMIT 1`,
+      [cleanVideoId, safeDelta]
+    );
+
+    if (res.rows?.length > 0 && res.rows[0].start_date) {
+      return {
+        updated: true,
+        start_date: new Date(res.rows[0].start_date).toISOString(),
+      };
+    }
+
+    return { updated: false, start_date: null };
   });
 }
 
@@ -1439,14 +1897,12 @@ export async function detectVideoAds(options: {
     }
 
     /*
-     * [COMENTADO] Flujo anterior de detección de PNTs con Gemini + heurística:
-     * const blocks = buildCompactTranscriptBlocks(captionData.cues);
-     * const geminiResult = await detectAdsWithGemini(blocks, video_title, signal);
-     * if (geminiResult) { ... engine = 'gemini' ... } else { const heuristicAds = detectAdsHeuristically(blocks); ... }
+     * [COMENTADO] Flujo con OpenAI para detectar PNTs en subtítulos:
+     * const openAiResult = await detectAdsWithOpenAI(captionData.cues, video_title, signal);
      */
 
-    // 3. Analyze with OpenAI over micro-timestamped captions (reconstructs broken ASR subtitles & aligns timestamps)
-    const openAiResult = await detectAdsWithOpenAI(captionData.cues, video_title, signal);
+    // 3. Analyze with Gemini over micro-timestamped captions (reconstructs broken ASR subtitles & aligns timestamps)
+    const geminiResult = await detectAdsWithGemini(captionData.cues, video_title, signal);
 
     if (signal.aborted) {
       throw new Error('ANALYSIS_ABORTED');
@@ -1471,13 +1927,13 @@ export async function detectVideoAds(options: {
         // ignore read error
       }
 
-      const mergedAds = mergeAdsPreservingExisting(openAiResult.ads, existingFrameAds).ads;
+      const mergedAds = mergeAdsPreservingExisting(geminiResult.ads, existingFrameAds).ads;
       const built = finalizeResult(
         video_id,
         mergedAds,
         captionData.cues.length,
-        'openai',
-        openAiResult.model,
+        'gemini',
+        geminiResult.model,
         effectiveOffset
       );
 
@@ -1485,7 +1941,7 @@ export async function detectVideoAds(options: {
         try {
           await executeQuery(
             `INSERT INTO public.video_ads_cache (video_id, result_json, engine, version, clock_offset_sec, updated_at)
-             VALUES ($1, $2, 'openai', $3, $4, NOW())
+             VALUES ($1, $2, 'gemini', $3, $4, NOW())
              ON CONFLICT (video_id)
              DO UPDATE SET
                result_json = EXCLUDED.result_json,
@@ -1517,20 +1973,19 @@ export async function detectVideoAds(options: {
 }
 
 /*
- * [COMENTADO] Modelos Gemini usados anteriormente para detección de banners en frames:
- * const FRAME_AD_CANDIDATE_MODELS = [
- *   'gemini-4-hydrogen',
- *   'gemini-3.1-pro-preview',
- *   'gemini-3-flash-preview',
- *   'gemini-2.5-pro',
- *   'gemini-2.5-flash',
- *   'gemini-3.1-flash-lite',
+ * [COMENTADO] Modelos de OpenAI usados anteriormente para detección de banners en frames:
+ * const OPENAI_FRAME_DEFAULT_MODELS = [
+ *   'gpt-4.1-mini',
+ *   'gpt-4o-mini',
+ *   'gpt-4.1-nano',
  * ];
  */
-const OPENAI_FRAME_DEFAULT_MODELS = [
-  'gpt-4.1-mini',
-  'gpt-4o-mini',
-  'gpt-4.1-nano',
+const GEMINI_FRAME_DEFAULT_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
 ];
 
 function normalizeBrandKey(brand: string): string {
@@ -1616,10 +2071,21 @@ async function resolveVideoDurationSec(
     maxSec = Math.max(maxSec, Math.round(hintDurationSec));
   }
 
-  const s1 = parseIsoOrSqlTimestampSec(startDate);
+  const s1Raw = parseIsoOrSqlTimestampSec(startDate);
+  const s1Gmt3Ms = startDate ? utcToArgentinaWallClockMs(startDate) : null;
+  const s1Gmt3 = s1Gmt3Ms !== null ? Math.floor(s1Gmt3Ms / 1000) : null;
   const s2 = parseIsoOrSqlTimestampSec(endDate);
-  if (s1 !== null && s2 !== null && s2 > s1 + 60 && s2 - s1 <= 18000) {
-    maxSec = Math.max(maxSec, s2 - s1);
+  if (s2 !== null) {
+    // Prefer GMT-3 converted start_date when end_date is in Argentina time (public.minute/scrape_date)
+    const candidateStart =
+      s1Gmt3 !== null && s2 > s1Gmt3 + 60 && s2 - s1Gmt3 <= 18000
+        ? s1Gmt3
+        : s1Raw !== null && s2 > s1Raw + 60 && s2 - s1Raw <= 18000
+        ? s1Raw
+        : null;
+    if (candidateStart !== null) {
+      maxSec = Math.max(maxSec, s2 - candidateStart);
+    }
   }
 
   try {
@@ -1641,14 +2107,33 @@ async function resolveVideoDurationSec(
   }
 
   try {
+    const minuteRes: any = await executeQuery(
+      `SELECT MIN(scrape_date) AS min_s, MAX(scrape_date) AS max_e
+       FROM public.minute
+       WHERE video_id = $1`,
+      [videoId]
+    );
+    if (minuteRes.rows?.length > 0) {
+      const tMin = parseIsoOrSqlTimestampSec(minuteRes.rows[0].min_s);
+      const tMax = parseIsoOrSqlTimestampSec(minuteRes.rows[0].max_e);
+      if (tMin !== null && tMax !== null && tMax > tMin + 60 && tMax - tMin <= 18000) {
+        maxSec = Math.max(maxSec, tMax - tMin);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
     const liveRes: any = await executeQuery(
-      `SELECT MIN(COALESCE(video_start_date, start_date)) AS min_s, MAX(scrape_date) AS max_e
+      `SELECT MIN(start_date) AS min_s, MAX(scrape_date) AS max_e
        FROM public.live
        WHERE video_id = $1`,
       [videoId]
     );
     if (liveRes.rows?.length > 0) {
-      const tMin = parseIsoOrSqlTimestampSec(liveRes.rows[0].min_s);
+      const tMinGmt3Ms = liveRes.rows[0].min_s ? utcToArgentinaWallClockMs(liveRes.rows[0].min_s) : null;
+      const tMin = tMinGmt3Ms !== null ? Math.floor(tMinGmt3Ms / 1000) : null;
       const tMax = parseIsoOrSqlTimestampSec(liveRes.rows[0].max_e);
       if (tMin !== null && tMax !== null && tMax > tMin + 60 && tMax - tMin <= 18000) {
         maxSec = Math.max(maxSec, tMax - tMin);
@@ -2563,8 +3048,13 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function isQuotaOrRateLimitError(msg: string): boolean {
-  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(msg);
+function isQuotaOrRateLimitError(msg: string, status?: number | null): boolean {
+  return (
+    status === 429 ||
+    /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests|exceeded your current quota/i.test(
+      msg
+    )
+  );
 }
 
 function isServerOverloadedError(msg: string): boolean {
@@ -2589,7 +3079,7 @@ function isServerOverloadedError(msg: string): boolean {
 
 /**
  * Inspects visual video bottom-strip frames (640px width, lower 35%, sampled every 30s)
- * with OpenAI (`gpt-4.1-mini`) to find on-screen banner / lower-third ("zócalo") commercial ads,
+ * with Gemini (@google/genai) to find on-screen banner / lower-third ("zócalo") commercial ads,
  * merges them into `public.video_ads_cache` WITHOUT deleting any existing transcription-detected ads,
  * and persists the combined list.
  */
@@ -2618,12 +3108,28 @@ export async function detectVideoFrameAds(options: {
   }
   await ensureAdsTable();
 
-  const apiKey = (process.env.OPENAI_API_KEY || '').trim();
+  /*
+   * [COMENTADO] Clave OpenAI usada anteriormente para frames:
+   * const apiKey = (process.env.OPENAI_API_KEY || '').trim();
+   * if (!apiKey) {
+   *   throw new Error('No hay una clave OPENAI_API_KEY configurada en Secrets (ni en variables de entorno de Vercel) para analizar frames de video con OpenAI.');
+   * }
+   */
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     throw new Error(
-      'No hay una clave OPENAI_API_KEY configurada en Secrets (ni en variables de entorno de Vercel) para analizar frames de video con OpenAI.'
+      'No hay una clave GEMINI_API_KEY configurada en Secrets (ni en variables de entorno de Vercel) para analizar frames de video con Gemini.'
     );
   }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
 
   const dedupeKey = `${video_id}:frames`;
   const existing = inFlightAnalyses.get(dedupeKey);
@@ -2701,44 +3207,40 @@ export async function detectVideoFrameAds(options: {
       windows.push({ start: rangeStart, end: Math.max(rangeStart + 120, rangeEnd), idx: 0 });
     }
 
-    const envFrameModel = (process.env.OPENAI_FRAMES_MODEL || '').trim();
+    /*
+     * [COMENTADO] Configuración de modelos y json_schema de OpenAI para frames:
+     * const envFrameModel = (process.env.OPENAI_FRAMES_MODEL || '').trim();
+     * const candidateModels = Array.from(new Set([...(envFrameModel ? [envFrameModel] : []), ...OPENAI_FRAME_DEFAULT_MODELS]));
+     */
+    const envFrameModel = (process.env.GEMINI_FRAMES_MODEL || '').trim();
     const candidateModels = Array.from(
-      new Set([...(envFrameModel ? [envFrameModel] : []), ...OPENAI_FRAME_DEFAULT_MODELS])
+      new Set([...(envFrameModel ? [envFrameModel] : []), ...GEMINI_FRAME_DEFAULT_MODELS])
     );
 
-    const jsonSchemaFormat = {
-      type: 'json_schema',
-      json_schema: {
-        name: 'frame_banner_ads_detection',
-        strict: true,
-        schema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['ads'],
-          properties: {
-            ads: {
-              type: 'array',
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['brand', 'category', 'ad_type', 'start_sec', 'end_sec', 'excerpt', 'confidence'],
-                properties: {
-                  brand: { type: 'string' },
-                  category: { type: 'string' },
-                  ad_type: {
-                    type: 'string',
-                    enum: ['Banner / Zócalo', 'Auspicio', 'Spot / Tanda', 'PNT', 'Mención / Chivo'],
-                  },
-                  start_sec: { type: 'integer' },
-                  end_sec: { type: 'integer' },
-                  excerpt: { type: 'string' },
-                  confidence: { type: 'string', enum: ['alta', 'media'] },
-                },
+    const frameResponseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        ads: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              brand: { type: Type.STRING },
+              category: { type: Type.STRING },
+              ad_type: {
+                type: Type.STRING,
+                enum: ['Banner / Zócalo', 'Auspicio', 'Spot / Tanda', 'PNT', 'Mención / Chivo'],
               },
+              start_sec: { type: Type.INTEGER },
+              end_sec: { type: Type.INTEGER },
+              excerpt: { type: Type.STRING },
+              confidence: { type: Type.STRING, enum: ['alta', 'media'] },
             },
+            required: ['brand', 'category', 'ad_type', 'start_sec', 'end_sec', 'excerpt', 'confidence'],
           },
         },
       },
+      required: ['ads'],
     };
 
     const systemPrompt = `Sos un auditor experto en publicidad visual de programas de streaming y radio de Argentina${
@@ -2768,6 +3270,7 @@ REGLAS ESTRICTAS:
 
     let workingModel: string | null = null;
     const permanentlyFailedModels = new Set<string>();
+    const quotaExhaustedModels = new Set<string>();
     const detectedFrameAds: DetectedAd[] = [];
     const modelErrors: string[] = [];
     let lastErrorMessage = '';
@@ -2813,37 +3316,28 @@ REGLAS ESTRICTAS:
         return false;
       }
 
-      const userContent: any[] = [];
+      const parts: any[] = [];
       for (const fr of frames) {
-        userContent.push({
-          type: 'text',
+        parts.push({
           text: `Frame en ${fr.sec}s (${formatSecLabel(fr.sec)}):`,
         });
-        userContent.push({
-          type: 'image_url',
-          image_url: {
-            url: `data:image/jpeg;base64,${fr.base64}`,
-            detail: 'high',
+        parts.push({
+          inlineData: {
+            mimeType: 'image/jpeg',
+            data: fr.base64,
           },
         });
       }
-      userContent.push({
-        type: 'text',
+      parts.push({
         text: buildWindowPrompt(winStart, winEnd),
       });
 
-      const modelsToTry: string[] = [];
-      if (workingModel && !permanentlyFailedModels.has(workingModel)) {
-        modelsToTry.push(workingModel);
-      }
-      for (const candidate of candidateModels) {
-        if (!modelsToTry.includes(candidate) && !permanentlyFailedModels.has(candidate)) {
-          modelsToTry.push(candidate);
-        }
-      }
-      if (modelsToTry.length === 0) {
-        modelsToTry.push(...candidateModels);
-      }
+      const modelsToTry = buildGeminiModelsToTry(
+        candidateModels,
+        workingModel,
+        permanentlyFailedModels,
+        quotaExhaustedModels
+      );
 
       for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
         const model = modelsToTry[mIdx];
@@ -2853,98 +3347,41 @@ REGLAS ESTRICTAS:
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
 
-          const tryCallOpenAI = async (useStrictSchema: boolean) => {
-            const reqCtrl = new AbortController();
-            const timeoutTimer = setTimeout(() => reqCtrl.abort(), 120_000);
-            const onParentAbort = () => reqCtrl.abort();
-            if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
-
-            try {
-              const isReasoningModel = /^(o[134]|gpt-5)/i.test(model);
-              const payload: Record<string, any> = {
-                model,
-                messages: [
-                  { role: 'system', content: systemPrompt },
-                  { role: 'user', content: userContent },
-                ],
-                response_format: useStrictSchema ? jsonSchemaFormat : { type: 'json_object' },
-              };
-              if (!isReasoningModel) {
-                payload.temperature = 0.1;
-              }
-
-              const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${apiKey}`,
-                },
-                body: JSON.stringify(payload),
-                signal: reqCtrl.signal,
-              });
-              const rawBody = await resp.text().catch(() => '');
-              return { status: resp.status, ok: resp.ok, rawBody };
-            } finally {
-              clearTimeout(timeoutTimer);
-              if (signal) signal.removeEventListener('abort', onParentAbort);
-            }
-          };
-
+          /*
+           * [COMENTADO] Llamada a OpenAI Vision (`https://api.openai.com/v1/chat/completions`) reemplazada por Gemini:
+           * const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+           *   method: 'POST',
+           *   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+           *   body: JSON.stringify({ model, messages: [...], response_format: jsonSchemaFormat }),
+           * });
+           */
           try {
-            let res = await tryCallOpenAI(true);
-            if (signal.aborted) throw new Error('ANALYSIS_ABORTED');
+            const isGemini4 = /^gemini-4-/i.test(model);
+            const response = await raceWithAbort(
+              ai.models.generateContent({
+                model,
+                contents: { parts },
+                config: {
+                  systemInstruction: systemPrompt,
+                  responseMimeType: 'application/json',
+                  responseSchema: frameResponseSchema,
+                  ...(isGemini4 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+                },
+              }),
+              signal
+            );
 
-            if (!res.ok && res.status === 400 && /response_format|json_schema/i.test(res.rawBody)) {
-              res = await tryCallOpenAI(false);
-            }
-
-            if (!res.ok) {
-              let errMsg = `HTTP ${res.status}`;
-              try {
-                const errJson = JSON.parse(res.rawBody);
-                if (errJson?.error?.message) {
-                  errMsg = `HTTP ${res.status}: ${errJson.error.message}`;
-                }
-              } catch {
-                if (res.rawBody) errMsg = `HTTP ${res.status}: ${res.rawBody.slice(0, 180)}`;
-              }
-
-              if (res.status === 401) {
-                throw new Error(
-                  `OpenAI API Key inválida o rechazada (${errMsg}). Verificá OPENAI_API_KEY en Secrets / Vercel.`
-                );
-              }
-
-              lastErrorMessage = errMsg;
-              if (res.status === 404 || res.status === 403 || /model.*not found|does not exist/i.test(errMsg)) {
-                permanentlyFailedModels.add(model);
-                if (workingModel === model) workingModel = null;
-                modelErrors.push(`${model}: ${errMsg}`);
-                break;
-              }
-
-              if ((isQuotaOrRateLimitError(errMsg) || isServerOverloadedError(errMsg)) && attempt < maxAttempts) {
-                const backoffMs = attempt * 1000 + Math.floor(Math.random() * 400);
-                console.warn(
-                  `[frameAdDetector/OpenAI] ${model} transient error (${errMsg}) on ${winStart}-${winEnd}s, retrying in ${backoffMs}ms...`
-                );
-                await sleepWithAbort(backoffMs, signal);
-                continue;
-              }
-
-              modelErrors.push(`${model}: ${errMsg}`);
-              if (workingModel === model) workingModel = null;
-              break;
-            }
-
-            const data = JSON.parse(res.rawBody);
-            const contentText = String(data?.choices?.[0]?.message?.content || '').trim();
-            if (!contentText) {
+            const rawText = String(response.text || '').trim();
+            if (!rawText) {
               modelErrors.push(`${model}: respuesta vacía`);
               break;
             }
 
-            const parsed = JSON.parse(contentText);
+            const cleanedJson = rawText
+              .replace(/^```(?:json)?\s*/i, '')
+              .replace(/\s*```$/i, '')
+              .trim();
+            const parsed = JSON.parse(cleanedJson);
             const list: any[] = Array.isArray(parsed?.ads) ? parsed.ads : [];
             workingModel = model;
             succeededAnyWindow = true;
@@ -2999,19 +3436,54 @@ REGLAS ESTRICTAS:
             if (signal.aborted || err?.message === 'ANALYSIS_ABORTED') {
               throw new Error('ANALYSIS_ABORTED');
             }
-            if (/OpenAI API Key inválida/i.test(String(err?.message || ''))) {
-              throw err;
+            const { msg, status: errStatus } = extractGeminiErrorDetails(err);
+            if (/API_KEY_INVALID|PERMISSION_DENIED|\b401\b/i.test(msg) || errStatus === 401 || errStatus === 403) {
+              throw new Error(
+                `Gemini API Key inválida o rechazada (${msg.slice(0, 180)}). Verificá GEMINI_API_KEY en Settings > Secrets.`
+              );
             }
-            const msg = err?.name === 'AbortError' ? 'timeout >120s' : String(err?.message || err);
             lastErrorMessage = msg;
-            if ((isServerOverloadedError(msg) || isQuotaOrRateLimitError(msg)) && attempt < maxAttempts) {
-              const backoffMs = attempt * 1000 + Math.floor(Math.random() * 400);
+            if (isModelUnavailableError(msg, errStatus)) {
+              permanentlyFailedModels.add(model);
+              geminiUnavailableModels.add(model);
+              if (workingModel === model) workingModel = null;
+              modelErrors.push(`${model}: ${msg.slice(0, 160)}`);
+              break;
+            }
+            if (isQuotaOrRateLimitError(msg, errStatus)) {
+              if (hasFallback) {
+                markGeminiModelQuotaExhausted(model, msg, quotaExhaustedModels);
+                if (workingModel === model) workingModel = null;
+                modelErrors.push(`${model} (sin quota): ${msg.slice(0, 140)}`);
+                console.warn(
+                  `[frameAdDetector/Gemini] ${model} quota/rate-limit on ${winStart}-${winEnd}s, falling back to lower model: ${modelsToTry[mIdx + 1]}`
+                );
+                break;
+              }
+              if (attempt < maxAttempts && !isHardQuotaExhaustedError(msg)) {
+                const backoffMs = attempt * 1500 + Math.floor(Math.random() * 400);
+                console.warn(
+                  `[frameAdDetector/Gemini] ${model} (last model) rate-limited on ${winStart}-${winEnd}s, retrying in ${backoffMs}ms...`
+                );
+                await sleepWithAbort(backoffMs, signal);
+                continue;
+              }
+              markGeminiModelQuotaExhausted(model, msg, quotaExhaustedModels);
+              if (workingModel === model) workingModel = null;
+              modelErrors.push(`${model} (sin quota): ${msg.slice(0, 140)}`);
+              break;
+            }
+            if (isServerOverloadedError(msg) && attempt < maxAttempts) {
+              const backoffMs = attempt * 1200 + Math.floor(Math.random() * 400);
+              console.warn(
+                `[frameAdDetector/Gemini] ${model} transient error on ${winStart}-${winEnd}s, retrying in ${backoffMs}ms...`
+              );
               await sleepWithAbort(backoffMs, signal);
               continue;
             }
             modelErrors.push(`${model}: ${msg.slice(0, 160)}`);
             if (workingModel === model) workingModel = null;
-            console.warn(`[frameAdDetector/OpenAI] ${model} failed on ${winStart}-${winEnd}s:`, msg.slice(0, 200));
+            console.warn(`[frameAdDetector/Gemini] ${model} failed on ${winStart}-${winEnd}s:`, msg.slice(0, 200));
             break;
           }
         }
@@ -3020,15 +3492,15 @@ REGLAS ESTRICTAS:
       return false;
     };
 
-    // Process window 0 first to fail fast if ffmpeg/YouTube/OpenAI cannot inspect frames
+    // Process window 0 first to fail fast if ffmpeg/YouTube/Gemini cannot inspect frames
     try {
       const firstDone = await processWindow(windows[0]);
       if (!firstDone) {
         const detail = modelErrors.length > 0 ? modelErrors.join(' | ') : lastErrorMessage;
         throw new Error(
           detail
-            ? `No se pudieron analizar los frames del video con OpenAI: ${detail.slice(0, 420)}`
-            : 'No se pudieron analizar los frames del video con OpenAI.'
+            ? `No se pudieron analizar los frames del video con Gemini: ${detail.slice(0, 420)}`
+            : 'No se pudieron analizar los frames del video con Gemini.'
         );
       }
 
@@ -3117,7 +3589,7 @@ REGLAS ESTRICTAS:
       );
 
       const preservedEngine: 'openai' | 'gemini' | 'heuristic' =
-        existingResult?.engine ?? 'openai';
+        existingResult?.engine ?? 'gemini';
 
       const mergedResult = finalizeResult(
         video_id,

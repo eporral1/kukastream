@@ -13,7 +13,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { DetectedAdItem } from './VideoAdsPanel';
 import { formatNumber } from '../data/mockData';
-import { formatArgentinaDateTime } from '../utils/dateFilter';
+import { formatArgentinaDateTime, formatUtcToArgentinaDateTime } from '../utils/dateFilter';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
@@ -1137,7 +1137,9 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                           </span>
                           <span className="text-gray-300">·</span>
                           <span className="text-xs text-gray-500 font-medium">
-                            {formatArgentinaDateTime(stream.start_date)}
+                            {stream.channel_type === 'eternal'
+                              ? formatArgentinaDateTime(stream.start_date)
+                              : formatUtcToArgentinaDateTime(stream.start_date)}
                           </span>
                         </div>
 
@@ -1229,7 +1231,9 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({
                           <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
                         </div>
                         <div className="text-[11px] text-gray-500">
-                          {formatArgentinaDateTime(stream.start_date)}
+                          {stream.channel_type === 'eternal'
+                            ? formatArgentinaDateTime(stream.start_date)
+                            : formatUtcToArgentinaDateTime(stream.start_date)}
                         </div>
                         <p className="text-xs text-gray-800 mt-1 leading-snug line-clamp-2 font-medium">
                           {stream.video_title || 'Emisión'}

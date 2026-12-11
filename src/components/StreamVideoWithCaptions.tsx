@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { Subtitles, Play, Pause, RefreshCw, Clock, Users, List, Megaphone, Square, Volume2, VolumeX, Maximize2, CheckCircle2 } from 'lucide-react';
 import { MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
+import { resolveAlignedStreamStartMs, utcToArgentinaWallClockMs } from '../utils/dateFilter';
 import { VideoAdsPanel, VideoAdsAnalysis, DetectedAdItem } from './VideoAdsPanel';
 
 export interface VideoCaptionWord {
@@ -33,9 +34,12 @@ interface StreamVideoWithCaptionsProps {
   videoTitle?: string;
   startDate?: string | null;
   videoStartDate?: string | null;
+  startDateIsUtc?: boolean;
+  isEternal?: boolean;
   endDate?: string | null;
   isLive?: boolean;
   timelinePoints?: MinuteDataPoint[];
+  programTimelinePoints?: MinuteDataPoint[];
   defaultShowAdsPanel?: boolean;
   initialAdsAnalysis?: VideoAdsAnalysis | null;
   hideClockAdjustment?: boolean;
@@ -153,6 +157,97 @@ function parseDbTimestampMs(dateStr?: string | null): number | null {
 
   const parsed = new Date(str).getTime();
   return isNaN(parsed) ? null : parsed;
+}
+
+function computeEternalMinuteWindow(
+  isEternal: boolean,
+  programTimelinePoints?: MinuteDataPoint[],
+  startDate?: string | null,
+  endDate?: string | null
+): { startMs: number; endMs: number } | null {
+  if (!isEternal) return null;
+
+  let minMs = Infinity;
+  let maxMs = -Infinity;
+  if (Array.isArray(programTimelinePoints) && programTimelinePoints.length > 0) {
+    for (const pt of programTimelinePoints) {
+      const tMs = parseDbTimestampMs(pt?.raw_date);
+      if (tMs !== null) {
+        if (tMs < minMs) minMs = tMs;
+        if (tMs > maxMs) maxMs = tMs;
+      }
+    }
+  }
+  if (Number.isFinite(minMs) && Number.isFinite(maxMs) && maxMs >= minMs) {
+    return { startMs: minMs, endMs: maxMs };
+  }
+
+  const fallbackStart = parseDbTimestampMs(startDate);
+  const fallbackEnd = parseDbTimestampMs(endDate);
+  if (fallbackStart !== null && fallbackEnd !== null && fallbackEnd >= fallbackStart) {
+    return { startMs: fallbackStart, endMs: fallbackEnd };
+  }
+  return null;
+}
+
+function resolveEternalVideoOriginMs(
+  videoStartDate?: string | null,
+  startDate?: string | null,
+  timelinePoints?: MinuteDataPoint[]
+): number | null {
+  const fromVideoStart = parseDbTimestampMs(videoStartDate);
+  if (fromVideoStart !== null) return fromVideoStart;
+
+  let earliestPtMs = Infinity;
+  if (Array.isArray(timelinePoints) && timelinePoints.length > 0) {
+    for (const pt of timelinePoints) {
+      const tMs = parseDbTimestampMs(pt?.raw_date);
+      if (tMs !== null && tMs < earliestPtMs) {
+        earliestPtMs = tMs;
+      }
+    }
+  }
+  if (Number.isFinite(earliestPtMs)) return earliestPtMs;
+
+  return parseDbTimestampMs(startDate);
+}
+
+function scopeAdsAnalysisToEternalWindow(
+  analysis: VideoAdsAnalysis | null,
+  windowRange: { startMs: number; endMs: number } | null,
+  videoOriginMs: number | null,
+  effectiveClockOffsetSec: number
+): VideoAdsAnalysis | null {
+  if (!analysis || !windowRange || videoOriginMs === null) return analysis;
+
+  const filteredAds = (analysis.ads || []).filter((ad) => {
+    const adMs =
+      videoOriginMs +
+      Math.round(
+        (Number(ad.start_sec || 0) +
+          effectiveClockOffsetSec +
+          (Number(ad.clock_offset_sec) || 0)) *
+          1000
+      );
+    return adMs >= windowRange.startMs && adMs <= windowRange.endMs;
+  });
+
+  const uniqueBrands = Array.from(
+    new Set(
+      filteredAds
+        .map((a) => String(a.brand || '').trim())
+        .filter((b) => b && b !== 'Anunciante / PNT detectado')
+    )
+  );
+  const totalAdSeconds = filteredAds.reduce((sum, a) => sum + (Number(a.duration_sec) || 0), 0);
+
+  return {
+    ...analysis,
+    ads: filteredAds,
+    total_ads: filteredAds.length,
+    unique_brands: uniqueBrands,
+    total_ad_seconds: totalAdSeconds,
+  };
 }
 
 function formatClockTimeFromMs(ms: number): string {
@@ -344,9 +439,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   videoTitle,
   startDate,
   videoStartDate,
+  startDateIsUtc = false,
+  isEternal = false,
   endDate,
   isLive = false,
   timelinePoints = [],
+  programTimelinePoints,
   defaultShowAdsPanel = false,
   initialAdsAnalysis = null,
   hideClockAdjustment = false,
@@ -385,18 +483,40 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   const captionsListRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const downloadTriggeredRef = useRef<boolean>(false);
+  const eternalMinuteWindow = useMemo(
+    () => computeEternalMinuteWindow(isEternal, programTimelinePoints, startDate, endDate),
+    [isEternal, programTimelinePoints, startDate, endDate]
+  );
+
+  const eternalVideoOriginMs = useMemo(
+    () =>
+      isEternal ? resolveEternalVideoOriginMs(videoStartDate, startDate, timelinePoints) : null,
+    [isEternal, videoStartDate, startDate, timelinePoints]
+  );
+
   const initialTargetFromProps = useMemo(() => {
     if (typeof initialSeekSec === 'number' && Number.isFinite(initialSeekSec) && initialSeekSec >= 0) {
       return Math.floor(initialSeekSec);
     }
     if (initialBrand && initialAdsAnalysis?.ads?.length) {
-      const matchedAd = findFirstAdByBrand(initialAdsAnalysis.ads, initialBrand);
+      const initialClockOffset =
+        typeof initialAdsAnalysis.clock_offset_sec === 'number' &&
+        Number.isFinite(initialAdsAnalysis.clock_offset_sec)
+          ? Math.round(initialAdsAnalysis.clock_offset_sec)
+          : 0;
+      const scopedInitial = scopeAdsAnalysisToEternalWindow(
+        initialAdsAnalysis,
+        eternalMinuteWindow,
+        eternalVideoOriginMs,
+        initialClockOffset
+      );
+      const matchedAd = findFirstAdByBrand(scopedInitial?.ads, initialBrand);
       if (matchedAd) {
         return Math.max(0, Math.floor(matchedAd.start_sec));
       }
     }
     return null;
-  }, [initialSeekSec, initialBrand, initialAdsAnalysis]);
+  }, [initialSeekSec, initialBrand, initialAdsAnalysis, eternalMinuteWindow, eternalVideoOriginMs]);
 
   const latestCurrentTimeRef = useRef<number>(initialTargetFromProps ?? 0);
   const initialStartTargetSecRef = useRef<number | null>(initialTargetFromProps);
@@ -499,6 +619,19 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   useEffect(() => {
     adsAnalysisRef.current = adsAnalysis;
   }, [adsAnalysis]);
+
+  // For eternal channels only, scope the displayed ad list to this program's public.minute window
+  // while keeping `adsAnalysis` (full video) intact for analysis and edits.
+  const displayedAdsAnalysis = useMemo(
+    () =>
+      scopeAdsAnalysisToEternalWindow(
+        adsAnalysis,
+        eternalMinuteWindow,
+        eternalVideoOriginMs,
+        clockOffsetSec
+      ),
+    [adsAnalysis, eternalMinuteWindow, eternalVideoOriginMs, clockOffsetSec]
+  );
 
   const adjustClockOffset = useCallback(
     (deltaSec: number | null) => {
@@ -1130,12 +1263,12 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   // Report ads count & loading status upward for external toolbar button
   useEffect(() => {
     onAdsStateChangeRef.current?.({
-      count: adsAnalysis ? adsAnalysis.total_ads : null,
+      count: displayedAdsAnalysis ? displayedAdsAnalysis.total_ads : null,
       loading: adsLoading || frameAnalyzing,
       frameAnalyzing,
       cacheChecked: adsCacheChecked,
     });
-  }, [adsAnalysis, adsLoading, frameAnalyzing, adsCacheChecked]);
+  }, [displayedAdsAnalysis, adsLoading, frameAnalyzing, adsCacheChecked]);
 
   // Report captions / transcription status upward for external admin toolbar button
   useEffect(() => {
@@ -1808,14 +1941,14 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
   // When ?brand=xxx is passed (and ?t= is not), automatically select and cue the first measurement timestamp of that brand
   useEffect(() => {
     const trimmed = (initialBrand || '').trim();
-    if (!trimmed || !adsAnalysis?.ads?.length) return;
+    if (!trimmed || !displayedAdsAnalysis?.ads?.length) return;
     if (typeof initialSeekSec === 'number' && Number.isFinite(initialSeekSec) && initialSeekSec >= 0) {
       return;
     }
     const applyKey = `${videoId}::${trimmed}`;
     if (appliedInitialBrandSeekKeyRef.current === applyKey) return;
 
-    const firstAd = findFirstAdByBrand(adsAnalysis.ads, trimmed);
+    const firstAd = findFirstAdByBrand(displayedAdsAnalysis.ads, trimmed);
     if (!firstAd) return;
 
     appliedInitialBrandSeekKeyRef.current = applyKey;
@@ -1833,7 +1966,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
         p.cueVideoAt?.(targetSec);
       }
     }
-  }, [initialBrand, initialSeekSec, adsAnalysis, videoId]);
+  }, [initialBrand, initialSeekSec, displayedAdsAnalysis, videoId]);
 
   // Build YouTube-width rolling caption lines once whenever downloaded cues update
   const captionLines = useMemo(() => buildYouTubeCaptionLines(cues), [cues]);
@@ -1868,11 +2001,24 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     };
   }, [captionLines, activeLineIndex, currentTime]);
 
+  const resolveStartTimestampMs = useCallback(
+    (dateStr?: string | null, firstMeasurementMs: number | null = null): number | null => {
+      if (!dateStr) return null;
+      if (firstMeasurementMs !== null) {
+        return resolveAlignedStreamStartMs(dateStr, startDateIsUtc, firstMeasurementMs);
+      }
+      return startDateIsUtc
+        ? utcToArgentinaWallClockMs(dateStr)
+        : parseDbTimestampMs(dateStr);
+    },
+    [startDateIsUtc]
+  );
+
   // Normalize timeline measurements for start_date + offset linear interpolation
   const normalizedMeasurements = useMemo<NormalizedMeasurement[]>(() => {
     if (!timelinePoints || timelinePoints.length === 0) return [];
 
-    const parsedStartMs = parseDbTimestampMs(videoStartDate) ?? parseDbTimestampMs(startDate);
+    const parsedStartMs = resolveStartTimestampMs(videoStartDate) ?? resolveStartTimestampMs(startDate);
     const items: NormalizedMeasurement[] = [];
     let lastResolvedMs: number | null = parsedStartMs;
 
@@ -1922,15 +2068,18 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
     }
 
     return deduped;
-  }, [timelinePoints, videoStartDate, startDate]);
+  }, [timelinePoints, videoStartDate, startDate, resolveStartTimestampMs]);
 
-  // Reusable mathematical linear interpolation helper anchored to the video's first measurement + global & optional per-ad clock sync
+  const firstMeasurementMs =
+    normalizedMeasurements.length > 0 ? normalizedMeasurements[0].tMs : null;
+
+  // Reusable mathematical linear interpolation helper anchored to the aligned stream start (GMT-3) + global & optional per-ad clock sync
   const computeSyncedAudienceAtTime = useCallback(
     (offsetSeconds: number, extraClockOffsetSec = 0): SyncedAudienceState => {
       const startMs =
-        parseDbTimestampMs(videoStartDate) ??
-        parseDbTimestampMs(startDate) ??
-        (normalizedMeasurements.length > 0 ? normalizedMeasurements[0].tMs : null);
+        resolveStartTimestampMs(videoStartDate, firstMeasurementMs) ??
+        resolveStartTimestampMs(startDate, firstMeasurementMs) ??
+        firstMeasurementMs;
 
       if (startMs === null) {
         return { targetMs: null, clockTimeLabel: null, viewers: null, isInterpolated: false };
@@ -2024,7 +2173,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
       return { targetMs, clockTimeLabel, viewers: Math.round(last.viewers), isInterpolated: false };
     },
-    [videoStartDate, startDate, normalizedMeasurements, clockOffsetSec]
+    [videoStartDate, startDate, resolveStartTimestampMs, firstMeasurementMs, normalizedMeasurements, clockOffsetSec]
   );
 
   // Sync start_date + currentTime and linearly interpolate viewers between surrounding measurements
@@ -2321,9 +2470,9 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
                   {!hideClockAdjustment && (() => {
                     const baseStartMs =
-                      parseDbTimestampMs(videoStartDate) ??
-                      parseDbTimestampMs(startDate) ??
-                      (normalizedMeasurements.length > 0 ? normalizedMeasurements[0].tMs : null);
+                      resolveStartTimestampMs(videoStartDate, firstMeasurementMs) ??
+                      resolveStartTimestampMs(startDate, firstMeasurementMs) ??
+                      firstMeasurementMs;
                     const effectiveStartMs =
                       baseStartMs !== null ? baseStartMs + Math.round(clockOffsetSec * 1000) : null;
                     return effectiveStartMs !== null ? (
@@ -2428,7 +2577,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
 
               {!alwaysShowAdsPanel &&
                 !hideInternalAdsButton &&
-                (allowAnalyzeAds || (adsAnalysis && adsAnalysis.total_ads > 0)) && (
+                (allowAnalyzeAds || (displayedAdsAnalysis && displayedAdsAnalysis.total_ads > 0)) && (
                   <>
                     <button
                       type="button"
@@ -2443,8 +2592,8 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
                       <span>
                         {adsLoading
                           ? 'Analizando anuncios...'
-                          : adsAnalysis
-                          ? `Anuncios (${adsAnalysis.total_ads})`
+                          : displayedAdsAnalysis
+                          ? `Anuncios (${displayedAdsAnalysis.total_ads})`
                           : 'Analizar ads'}
                       </span>
                     </button>
@@ -2503,7 +2652,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           {!separateLightAdsPanel && isAdsVisible && (
             <VideoAdsPanel
               videoId={videoId}
-              analysis={adsAnalysis}
+              analysis={displayedAdsAnalysis}
               loading={adsLoading}
               error={adsError}
               activeTimeSec={currentTime}
@@ -2585,7 +2734,7 @@ export const StreamVideoWithCaptions: React.FC<StreamVideoWithCaptionsProps> = (
           >
             <VideoAdsPanel
               videoId={videoId}
-              analysis={adsAnalysis}
+              analysis={displayedAdsAnalysis}
               loading={adsLoading}
               error={adsError}
               activeTimeSec={currentTime}

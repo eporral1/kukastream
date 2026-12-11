@@ -2,6 +2,11 @@ import { getPool, executeQuery } from './serverDb.ts';
 import { VideoAdsAnalysisResult, DetectedAd } from './serverAdDetector.ts';
 import { isStreamTitleBlocked } from '../config/streamFilters.ts';
 import { buildBrandStreamKey, hashStreamTitle } from './brandStreamKey.ts';
+import {
+  resolveAlignedStreamStartMs,
+  utcToArgentinaWallClockMs,
+  utcToArgentinaIsoString,
+} from './dateFilter.ts';
 
 export { buildBrandStreamKey, hashStreamTitle };
 
@@ -100,6 +105,7 @@ export interface BrandStreamDetailPayload {
     type: string;
   };
   ads_analysis: VideoAdsAnalysisResult;
+  full_ads_analysis?: VideoAdsAnalysisResult;
   audience_timeline_points: Array<{
     scrape_date: string;
     raw_date: string;
@@ -181,6 +187,90 @@ async function ensureAdsCacheTableSafe(): Promise<boolean> {
   }
 }
 
+export interface VideoAdsCacheEntrySummary {
+  video_id: string;
+  ads: DetectedAd[];
+  clock_offset_sec: number;
+}
+
+/**
+ * Batch-fetches cached ad entries (`ads` array + `clock_offset_sec`) for the given video_ids.
+ * Used by eternal channels so each program only counts ads inside its `public.minute` time window.
+ */
+export async function findVideoAdsCacheEntries(
+  videoIds: string[]
+): Promise<Map<string, VideoAdsCacheEntrySummary>> {
+  const result = new Map<string, VideoAdsCacheEntrySummary>();
+  const cleanIds = Array.from(new Set(videoIds.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return result;
+
+  const p = getPool();
+  if (!p) return result;
+
+  try {
+    const res: any = await executeQuery(
+      `SELECT video_id, result_json, COALESCE(clock_offset_sec, 0) AS clock_offset_sec
+       FROM public.video_ads_cache
+       WHERE video_id = ANY($1)`,
+      [cleanIds]
+    );
+    for (const row of res.rows || []) {
+      const vid = String(row.video_id || '').trim();
+      if (!vid) continue;
+      try {
+        const parsed = JSON.parse(row.result_json);
+        const ads = Array.isArray(parsed?.ads) ? (parsed.ads as DetectedAd[]) : [];
+        const clockOffsetSec = Math.round(
+          Number(row.clock_offset_sec ?? parsed?.clock_offset_sec ?? 0) || 0
+        );
+        result.set(vid, {
+          video_id: vid,
+          ads,
+          clock_offset_sec: clockOffsetSec,
+        });
+      } catch {
+        // ignore malformed cache row
+      }
+    }
+  } catch {
+    // ignore if table does not exist yet
+  }
+
+  return result;
+}
+
+/**
+ * Counts how many ads from an eternal video's full ad cache fall strictly within
+ * a specific program's `public.minute` measurement window `[windowStartDate, windowEndDate]`.
+ */
+export function countAdsInEternalWindow(
+  entry: VideoAdsCacheEntrySummary,
+  videoStartDate: string | Date | null | undefined,
+  windowStartDate: string | Date | null | undefined,
+  windowEndDate: string | Date | null | undefined
+): number {
+  const videoFirstMs = parseDbTimestampMs(videoStartDate);
+  const winStartMs = parseDbTimestampMs(windowStartDate);
+  const winEndMs = parseDbTimestampMs(windowEndDate);
+  if (videoFirstMs === null || winStartMs === null || winEndMs === null || winEndMs < winStartMs) {
+    return entry.ads.length;
+  }
+
+  let count = 0;
+  for (const ad of entry.ads) {
+    const adMs =
+      videoFirstMs +
+      Math.round(
+        (Number(ad.start_sec || 0) + entry.clock_offset_sec + Number(ad.clock_offset_sec || 0)) *
+          1000
+      );
+    if (adMs >= winStartMs && adMs <= winEndMs) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * Batch-checks which video_ids already have a cached ad measurement in `public.video_ads_cache`
  * and returns a map of `video_id -> total_ads`.
@@ -247,8 +337,14 @@ function compareMeasuredBrandStreams(a: BrandMeasuredStream, b: BrandMeasuredStr
   if (b.ads_count !== a.ads_count) return b.ads_count - a.ads_count;
   if (b.avg_viewers !== a.avg_viewers) return b.avg_viewers - a.avg_viewers;
   if (b.total_ad_seconds !== a.total_ad_seconds) return b.total_ad_seconds - a.total_ad_seconds;
-  const aMs = parseDbTimestampMs(a.start_date) || 0;
-  const bMs = parseDbTimestampMs(b.start_date) || 0;
+  const aMs =
+    a.channel_type === 'eternal'
+      ? parseDbTimestampMs(a.start_date) || 0
+      : utcToArgentinaWallClockMs(a.start_date) || 0;
+  const bMs =
+    b.channel_type === 'eternal'
+      ? parseDbTimestampMs(b.start_date) || 0
+      : utcToArgentinaWallClockMs(b.start_date) || 0;
   return bMs - aMs;
 }
 
@@ -499,12 +595,19 @@ export async function listMeasuredBrandStreams(): Promise<{
     const vStats = videoStatsMap.get(entry.video_id);
     const points = pointsByVideo.get(entry.video_id) || [];
     const allAds: DetectedAd[] = Array.isArray(entry.parsed.ads) ? entry.parsed.ads : [];
+    const metaStartDateGmt3Ms = meta.start_date ? utcToArgentinaWallClockMs(meta.start_date) : null;
+    const metaStartDateGmt3Iso =
+      metaStartDateGmt3Ms !== null ? new Date(metaStartDateGmt3Ms).toISOString() : null;
     const videoFirstDate =
       vStats?.first_date ||
-      (meta.start_date ? new Date(meta.start_date).toISOString() : null) ||
+      metaStartDateGmt3Iso ||
       (meta.scrape_date ? new Date(meta.scrape_date).toISOString() : new Date().toISOString());
-    const videoFirstMs =
-      points.length > 0 ? points[0].tMs : parseDbTimestampMs(videoFirstDate);
+    const firstPointMs = points.length > 0 ? points[0].tMs : null;
+    const videoFirstMs = isEternal
+      ? firstPointMs ?? parseDbTimestampMs(videoFirstDate)
+      : resolveAlignedStreamStartMs(meta.start_date, true, firstPointMs) ??
+        firstPointMs ??
+        parseDbTimestampMs(videoFirstDate);
 
     if (isEternal) {
       const rawPrograms = eternalProgramsByVideo.get(entry.video_id) || [];
@@ -543,13 +646,15 @@ export async function listMeasuredBrandStreams(): Promise<{
           const pEndMs = parseDbTimestampMs(prog.end_time);
           if (pStartMs === null || pEndMs === null) continue;
 
-          const windowStart = pStartMs - 120_000;
-          const windowEnd = pEndMs + 120_000;
+          const windowStart = pStartMs;
+          const windowEnd = pEndMs;
           const progAds = allAds.filter((ad) => {
             const adMs =
               videoFirstMs +
-              (Number(ad.start_sec || 0) + entry.clock_offset_sec + Number(ad.clock_offset_sec || 0)) *
-                1000;
+              Math.round(
+                (Number(ad.start_sec || 0) + entry.clock_offset_sec + Number(ad.clock_offset_sec || 0)) *
+                  1000
+              );
             return adMs >= windowStart && adMs <= windowEnd;
           });
 
@@ -600,7 +705,7 @@ export async function listMeasuredBrandStreams(): Promise<{
 
       if (matchedItems.length > 0) {
         candidateStreams.push(...matchedItems);
-      } else if (allAds.length > 0) {
+      } else if (programs.length === 0 && allAds.length > 0) {
         // Fallback: attach full video's measured ads to its most recent program group (or live row)
         const fallbackProg = programs[0];
         const title = String(fallbackProg?.video_title || meta.video_title || 'Emisión');
@@ -834,9 +939,9 @@ export async function getBrandStreamDetail(
             likes,
             comments_count,
             COALESCE(authors_count, 0) AS authors_count
-     FROM public.minute
-     WHERE video_id = $1
-     ORDER BY scrape_date ASC
+     FROM public.minute m
+     WHERE m.video_id = $1
+     ORDER BY m.scrape_date ASC
      LIMIT 1500`,
     [videoId]
   );
@@ -850,12 +955,11 @@ export async function getBrandStreamDetail(
     comments_count: Number(pt.comments_count || 0),
   }));
 
+  const metaStartDateGmt3Iso = meta.start_date ? utcToArgentinaIsoString(meta.start_date) : null;
   const videoFirstDate =
     fullVideoPoints.length > 0 && fullVideoPoints[0].raw_date
       ? fullVideoPoints[0].raw_date
-      : meta.start_date
-      ? new Date(meta.start_date).toISOString()
-      : new Date().toISOString();
+      : metaStartDateGmt3Iso || new Date().toISOString();
 
   // Scope chart rows for eternal channels to the exact program matching titleHash
   let scopedRows = allRawRows;
@@ -912,9 +1016,7 @@ export async function getBrandStreamDetail(
   const showStartDate = isEternal
     ? chartPoints.length > 0 && chartPoints[0].raw_date
       ? chartPoints[0].raw_date
-      : meta.start_date
-      ? new Date(meta.start_date).toISOString()
-      : videoFirstDate
+      : metaStartDateGmt3Iso || videoFirstDate
     : meta.start_date
     ? new Date(meta.start_date).toISOString()
     : videoFirstDate;
@@ -948,32 +1050,30 @@ export async function getBrandStreamDetail(
     // ignore
   }
 
-  // For eternal channels with a titleHash, narrow ads_analysis to that program's time window if any match
+  // For eternal channels, always narrow ads_analysis strictly to the program's public.minute time window
   let scopedAdsAnalysis = adsAnalysis;
-  if (isEternal && titleHash) {
+  if (isEternal) {
     const videoFirstMs = parseDbTimestampMs(videoFirstDate);
     const pStartMs = parseDbTimestampMs(showStartDate);
     const pEndMs = parseDbTimestampMs(showEndDate);
-    if (videoFirstMs !== null && pStartMs !== null && pEndMs !== null) {
+    if (videoFirstMs !== null && pStartMs !== null && pEndMs !== null && pEndMs >= pStartMs) {
       const offsetSec = Number(adsAnalysis.clock_offset_sec || 0);
       const inWindow = (adsAnalysis.ads || []).filter((ad) => {
         const adMs =
           videoFirstMs +
-          (Number(ad.start_sec || 0) + offsetSec + Number(ad.clock_offset_sec || 0)) * 1000;
-        return adMs >= pStartMs - 120_000 && adMs <= pEndMs + 120_000;
+          Math.round((Number(ad.start_sec || 0) + offsetSec + Number(ad.clock_offset_sec || 0)) * 1000);
+        return adMs >= pStartMs && adMs <= pEndMs;
       });
-      if (inWindow.length > 0) {
-        const uniqueBrands = Array.from(
-          new Set(inWindow.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
-        );
-        scopedAdsAnalysis = {
-          ...adsAnalysis,
-          ads: inWindow,
-          total_ads: inWindow.length,
-          unique_brands: uniqueBrands,
-          total_ad_seconds: inWindow.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0),
-        };
-      }
+      const uniqueBrands = Array.from(
+        new Set(inWindow.map((a) => a.brand).filter((b) => b && b !== 'Anunciante / PNT detectado'))
+      );
+      scopedAdsAnalysis = {
+        ...adsAnalysis,
+        ads: inWindow,
+        total_ads: inWindow.length,
+        unique_brands: uniqueBrands,
+        total_ad_seconds: inWindow.reduce((s, a) => s + (Number(a.duration_sec) || 0), 0),
+      };
     }
   }
 
@@ -1021,6 +1121,7 @@ export async function getBrandStreamDetail(
       type: String(meta.type || 'standard'),
     },
     ads_analysis: scopedAdsAnalysis,
+    full_ads_analysis: isEternal ? adsAnalysis : undefined,
     audience_timeline_points: isEternal && fullVideoPoints.length > 0 ? fullVideoPoints : chartPoints,
   };
 }
@@ -1373,14 +1474,18 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
       continue;
     }
 
+    const metaStartDateGmt3Ms = meta.start_date ? utcToArgentinaWallClockMs(meta.start_date) : null;
+    const metaStartDateGmt3Iso =
+      metaStartDateGmt3Ms !== null ? new Date(metaStartDateGmt3Ms).toISOString() : null;
     const fallbackStartDate =
-      meta.start_date
-        ? new Date(meta.start_date).toISOString()
-        : meta.scrape_date
-        ? new Date(meta.scrape_date).toISOString()
-        : entry.updated_at;
-    const videoFirstMs =
-      points.length > 0 ? points[0].tMs : parseDbTimestampMs(fallbackStartDate);
+      metaStartDateGmt3Iso ||
+      (meta.scrape_date ? new Date(meta.scrape_date).toISOString() : entry.updated_at);
+    const firstPointMs = points.length > 0 ? points[0].tMs : null;
+    const videoFirstMs = isEternal
+      ? firstPointMs ?? parseDbTimestampMs(fallbackStartDate)
+      : resolveAlignedStreamStartMs(meta.start_date, true, firstPointMs) ??
+        firstPointMs ??
+        parseDbTimestampMs(fallbackStartDate);
     const videoFallbackAvgViewers =
       points.length > 0
         ? Math.round(points.reduce((s, p) => s + p.viewers, 0) / points.length)
@@ -1420,9 +1525,9 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
       if (isEternal) {
         let matchedProg: EternalProgramWindow | null = null;
         if (eternalPrograms.length > 0 && targetMs !== null) {
-          // Prefer window strictly containing targetMs (with 120s slack), picking closest midpoint
+          // Only include eternal channel ads that fall strictly inside a program's public.minute window
           const candidates = eternalPrograms.filter(
-            (p) => targetMs >= p.startMs - 120_000 && targetMs <= p.endMs + 120_000
+            (p) => targetMs >= p.startMs && targetMs <= p.endMs
           );
           if (candidates.length > 0) {
             candidates.sort((a, b) => {
@@ -1431,14 +1536,6 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
               return Math.abs(targetMs - midA) - Math.abs(targetMs - midB);
             });
             matchedProg = candidates[0];
-          } else {
-            // Closest program in timeline
-            const sortedByDist = [...eternalPrograms].sort((a, b) => {
-              const distA = targetMs < a.startMs ? a.startMs - targetMs : targetMs > a.endMs ? targetMs - a.endMs : 0;
-              const distB = targetMs < b.startMs ? b.startMs - targetMs : targetMs > b.endMs ? targetMs - b.endMs : 0;
-              return distA - distB;
-            });
-            matchedProg = sortedByDist[0];
           }
         }
 
@@ -1447,6 +1544,9 @@ export async function getBrandsRanking(): Promise<BrandsRankingPayload> {
           resolvedStreamKey = `${entry.video_id}--${matchedProg.title_hash}`;
           resolvedBroadcastDate = new Date(matchedProg.startMs).toISOString();
           localFallbackViewers = matchedProg.avgViewers;
+        } else if (eternalPrograms.length > 0) {
+          // Ad falls outside every recorded minute window for this eternal video -> exclude from listing
+          continue;
         } else {
           if (isStreamTitleBlocked(resolvedTitle)) continue;
           resolvedStreamKey = buildBrandStreamKey(entry.video_id, true, resolvedTitle);

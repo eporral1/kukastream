@@ -15,6 +15,11 @@ import { CrossChatUsersPage } from './components/CrossChatUsersPage';
 import { BrandsPage } from './components/BrandsPage';
 import { BrandsRankingPage } from './components/BrandsRankingPage';
 import { BrandStreamDetailPage } from './components/BrandStreamDetailPage';
+import { Home2Page } from './components/Home2Page';
+import { HomeV2Page } from './components/HomeV2Page';
+import { BrandsRankingV2Page } from './components/BrandsRankingV2Page';
+import { BrandStreamDetailV2Page } from './components/BrandStreamDetailV2Page';
+import { Medicion2Page } from './components/Medicion2Page';
 import { Footer } from './components/Footer';
 import { CategoryTag, Stream, Channel } from './types';
 import { isOctober2026OrLater, formatArgentinaTime } from './utils/dateFilter';
@@ -411,6 +416,17 @@ export default function App({ initialData }: AppProps) {
       seekQueryParam: seekSec,
     };
   }, [currentPath]);
+  const isHome2 = normalizedPath === '/home2';
+  const isHomeV2 = normalizedPath === '/v2';
+  const isBrandsRankingV2 = normalizedPath === '/v2/brands/ranking';
+  const isBrandStreamDetailV2 =
+    normalizedPath.startsWith('/v2/brands/') &&
+    normalizedPath !== '/v2/brands/ranking' &&
+    normalizedPath.length > '/v2/brands/'.length;
+  const currentBrandStreamKeyV2 = isBrandStreamDetailV2
+    ? decodeURIComponent(normalizedPath.slice('/v2/brands/'.length))
+    : null;
+  const isMedicion2 = normalizedPath === '/medicion2';
   const isBrandsList =
     normalizedPath === '/' ||
     normalizedPath === '/brands' ||
@@ -572,6 +588,21 @@ export default function App({ initialData }: AppProps) {
       isChannelDetail && !currentChannel ? undefined : currentChannel?.channel_name,
       routeDesc
     );
+
+    const normalizedClean = (cleanPath || '/').replace(/\/+$/, '') || '/';
+    if (normalizedClean === '/home2' || normalizedClean === '/v2') {
+      updateSeoMeta({
+        title: `${SITE_NAME} - Auditoría de pauta en streaming`,
+        description:
+          'Auditoría automática de PNTs, spots y menciones comerciales con audiencia concurrente en streamings de Argentina.',
+      });
+    } else if (normalizedClean === '/medicion2') {
+      updateSeoMeta({
+        title: `${SITE_NAME} - Medición de Emisión Auditada`,
+        description:
+          'Detalle de auditoría de pauta publicitaria, testigos en video sincronizados, share of voice por marca y evolución minuto a minuto de audiencia.',
+      });
+    }
   }, [currentPath, currentChannel, isChannelDetail, channelsList, streams, recentStreams]);
 
   // Update /ranking meta description with visible channel names and broadcast titles
@@ -626,6 +657,94 @@ export default function App({ initialData }: AppProps) {
           (s.channel || '').toLowerCase() === (currentChannel.channel || '').toLowerCase())
     );
   }, [currentChannel, streams]);
+
+  if (isHome2) {
+    return <Home2Page onNavigate={navigate} />;
+  }
+
+  if (isHomeV2) {
+    return (
+      <HomeV2Page
+        initialBrand={brandQueryParam}
+        onNavigate={navigate}
+        onNavigateBrandStream={(streamKey, options) => {
+          const params = new URLSearchParams();
+          if (options?.brand) params.set('brand', options.brand);
+          if (typeof options?.seekSec === 'number' && options.seekSec >= 0) {
+            params.set('t', String(Math.floor(options.seekSec)));
+          }
+          const qs = params.toString();
+          navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+        }}
+        onNavigateBrandsRanking={() => navigate('/v2/brands/ranking')}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateContact={(reason) =>
+          navigate(
+            reason === 'Reporte de audiencia'
+              ? '/contacto?motivo=reporte'
+              : '/contacto'
+          )
+        }
+      />
+    );
+  }
+
+  if (isBrandsRankingV2) {
+    return (
+      <BrandsRankingV2Page
+        initialBrand={brandQueryParam}
+        onNavigate={navigate}
+        onNavigateBrandStream={(streamKey, options) => {
+          const params = new URLSearchParams();
+          if (options?.brand) params.set('brand', options.brand);
+          if (typeof options?.seekSec === 'number' && options.seekSec >= 0) {
+            params.set('t', String(Math.floor(options.seekSec)));
+          }
+          const qs = params.toString();
+          navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
+        }}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateContact={(reason) =>
+          navigate(
+            reason === 'Reporte de audiencia'
+              ? '/contacto?motivo=reporte'
+              : '/contacto'
+          )
+        }
+      />
+    );
+  }
+
+  if (isBrandStreamDetailV2 && currentBrandStreamKeyV2) {
+    return (
+      <BrandStreamDetailV2Page
+        key={currentBrandStreamKeyV2}
+        streamKey={currentBrandStreamKeyV2}
+        initialBrand={brandQueryParam}
+        initialSeekSec={seekQueryParam}
+        onBack={() => navigate('/v2/')}
+        onNavigate={navigate}
+        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateContact={(reason) =>
+          navigate(
+            reason === 'Reporte de audiencia'
+              ? '/contacto?motivo=reporte'
+              : '/contacto'
+          )
+        }
+      />
+    );
+  }
+
+  if (isMedicion2) {
+    return (
+      <Medicion2Page
+        initialBrand={brandQueryParam}
+        initialSeekSec={seekQueryParam}
+        onNavigate={navigate}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-white via-gray-50 to-gray-100 text-gray-900 relative selection:bg-blue-100 selection:text-blue-900">

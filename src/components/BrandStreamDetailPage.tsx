@@ -13,13 +13,13 @@ import {
 } from 'lucide-react';
 import { Stream, MinuteDataPoint } from '../types';
 import { formatNumber } from '../data/mockData';
-import { formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime } from '../utils/dateFilter';
+import { formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime, shiftDbTimestampByHours } from '../utils/dateFilter';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
 import { StreamLineChart } from './StreamLineChart';
 import { VideoAdsAnalysis } from './VideoAdsPanel';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
-import { hasChannelAdminToken } from '../utils/channelAdminToken';
+import { CHANNEL_ADMIN_TOKEN, hasChannelAdminToken } from '../utils/channelAdminToken';
 
 interface BrandStreamDetailResponse {
   stream_key: string;
@@ -39,6 +39,7 @@ interface BrandStreamDetailResponse {
     type: string;
   };
   ads_analysis: VideoAdsAnalysis;
+  full_ads_analysis?: VideoAdsAnalysis;
   audience_timeline_points: MinuteDataPoint[];
 }
 
@@ -92,6 +93,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+  const [adjustingStartDate, setAdjustingStartDate] = useState<boolean>(false);
 
   useEffect(() => {
     const syncToken = () => setIsAdminMode(hasChannelAdminToken());
@@ -128,6 +130,89 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
   useEffect(() => {
     fetchDetail();
   }, [fetchDetail]);
+
+  const handleAdjustStartDate = useCallback(
+    async (deltaHours: -1 | 1) => {
+      if (!isAdminMode || adjustingStartDate || !detail?.stream?.video_id) return;
+      const videoId = detail.stream.video_id;
+      const isEternal = detail.channel?.type === 'eternal' || detail.stream.type === 'eternal';
+      const prevStartDate = detail.stream.start_date;
+      const prevVideoStartDate = detail.stream.video_start_date;
+      const optimisticStartDate =
+        shiftDbTimestampByHours(prevStartDate || detail.stream.scrape_date, deltaHours) ||
+        prevStartDate;
+      const optimisticVideoStartDate = isEternal
+        ? prevVideoStartDate
+        : shiftDbTimestampByHours(prevVideoStartDate || prevStartDate, deltaHours) ||
+          prevVideoStartDate;
+
+      setAdjustingStartDate(true);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              stream: {
+                ...prev.stream,
+                start_date: optimisticStartDate || prev.stream.start_date,
+                video_start_date: optimisticVideoStartDate,
+              },
+            }
+          : prev
+      );
+
+      try {
+        const res = await fetch('/api/detect-ads', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-App-Client': 'streamingargy',
+            'X-Admin-Token': CHANNEL_ADMIN_TOKEN,
+          },
+          body: JSON.stringify({
+            action: 'adjust_start_date',
+            video_id: videoId,
+            delta_hours: deltaHours,
+            admin_token: CHANNEL_ADMIN_TOKEN,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.error || 'No se pudo actualizar start_date.');
+        }
+        if (data.updated && data.start_date && !isEternal) {
+          setDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  stream: {
+                    ...prev.stream,
+                    start_date: String(data.start_date),
+                    video_start_date: String(data.start_date),
+                  },
+                }
+              : prev
+          );
+        }
+      } catch (err) {
+        console.warn('[BrandStreamDetailPage] Error adjusting start_date:', err);
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                stream: {
+                  ...prev.stream,
+                  start_date: prevStartDate,
+                  video_start_date: prevVideoStartDate,
+                },
+              }
+            : prev
+        );
+      } finally {
+        setAdjustingStartDate(false);
+      }
+    },
+    [isAdminMode, adjustingStartDate, detail]
+  );
 
   useEffect(() => {
     if (!detail?.stream) return;
@@ -264,7 +349,7 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
                   </a>
                   <span className="font-mono text-gray-400">{detail.channel.channel}</span>
                   <span className="text-gray-300">·</span>
-                  <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-500 flex-wrap">
                     <Calendar className="w-3.5 h-3.5 text-gray-400" />
                     <span>
                       Fecha de emisión:{' '}
@@ -274,6 +359,28 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
                           : formatUtcToArgentinaDateTime(detail.stream.start_date || detail.stream.scrape_date)}
                       </strong>
                     </span>
+                    {isAdminMode && detail.stream.video_id && (
+                      <span className="inline-flex items-center rounded border border-gray-200 bg-gray-50 overflow-hidden font-mono text-[11px] ml-0.5">
+                        <button
+                          type="button"
+                          disabled={adjustingStartDate}
+                          onClick={() => handleAdjustStartDate(-1)}
+                          title="Restar 1 hora al start_date"
+                          className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          -1h
+                        </button>
+                        <button
+                          type="button"
+                          disabled={adjustingStartDate}
+                          onClick={() => handleAdjustStartDate(1)}
+                          title="Sumar 1 hora al start_date"
+                          className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 border-l border-gray-200 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          +1h
+                        </button>
+                      </span>
+                    )}
                   </span>
                   {/*<span
                     className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md"
@@ -373,11 +480,14 @@ export const BrandStreamDetailPage: React.FC<BrandStreamDetailPageProps> = ({
               videoTitle={detail.stream.video_title}
               startDate={detail.stream.start_date}
               videoStartDate={detail.stream.video_start_date}
+              startDateIsUtc={!(detail.channel?.type === 'eternal' || detail.stream.type === 'eternal')}
+              isEternal={detail.channel?.type === 'eternal' || detail.stream.type === 'eternal'}
               endDate={detail.stream.scrape_date}
               isLive={false}
               timelinePoints={audienceTimeline}
+              programTimelinePoints={detail.stream.data}
               defaultShowAdsPanel={true}
-              initialAdsAnalysis={detail.ads_analysis}
+              initialAdsAnalysis={detail.full_ads_analysis || detail.ads_analysis}
               hideClockAdjustment={!isAdminMode}
               separateLightAdsPanel={true}
               sideBySideAdsLayout={true}

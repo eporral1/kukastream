@@ -6,6 +6,7 @@ import {
   cancelVideoAdsAnalysis,
   getCachedVideoAds,
   updateVideoAdsClockOffset,
+  adjustStreamStartDateHours,
   updateSingleAd,
   shiftAllAdsTimestamps,
   deleteSingleAd,
@@ -141,6 +142,46 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       cancelled,
       video_id: videoId,
     });
+  }
+
+  if (sourceParams.action === 'adjust_start_date') {
+    const providedToken = String(
+      sourceParams.admin_token ||
+        sourceParams.token ||
+        req.headers['x-admin-token'] ||
+        ''
+    ).trim();
+
+    if (providedToken !== '31415927') {
+      return res.status(403).json({
+        success: false,
+        error: 'Se requiere token de administrador para modificar start_date.',
+      });
+    }
+
+    const rawDeltaHours = Number(sourceParams.delta_hours ?? 0);
+    const safeDeltaHours = Number.isFinite(rawDeltaHours) ? Math.round(rawDeltaHours) : 0;
+    if (safeDeltaHours === 0 || Math.abs(safeDeltaHours) > 24) {
+      return res.status(400).json({
+        success: false,
+        error: 'delta_hours debe ser un entero distinto de 0 (entre -24 y +24).',
+      });
+    }
+
+    try {
+      const updated = await adjustStreamStartDateHours(videoId, safeDeltaHours);
+      return res.status(200).json({
+        success: true,
+        video_id: videoId,
+        delta_hours: safeDeltaHours,
+        ...updated,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Error al actualizar start_date.',
+      });
+    }
   }
 
   // DELETE or action=delete: remove a single ad (if ad_id provided) or the whole measurement from public.video_ads_cache

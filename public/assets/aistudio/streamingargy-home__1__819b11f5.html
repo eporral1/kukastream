@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamingArgy - Auditoría de pauta en streaming</title>
+<meta name="description" content="Auditoría automática de PNTs, spots y menciones comerciales con audiencia concurrente en streamings de Argentina.">
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F7F5F2}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+.row-head{}.row{display:grid;grid-template-columns:minmax(0,2.6fr) 110px 130px minmax(0,1.6fr) 150px;gap:20px;align-items:center;background:#fff;border-radius:24px;padding:18px 24px}
+.chip{display:inline-flex;align-items:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid #E4E0DA;background:#fff;font-size:15px;color:#1a1a1a}
+@media (max-width:900px){.hero{grid-template-columns:1fr!important}.row{grid-template-columns:1fr!important}.row-head{display:none!important}.stats{flex-wrap:wrap}}
+</style>
+
+</head>
+<body>
+
+<div style="font-family:'Outfit',system-ui,sans-serif;background:#F7F5F2;color:#111;width:100%;max-width:1440px;margin:0 auto;box-sizing:border-box;padding:16px 32px 64px">
+
+<!-- NAV -->
+<nav style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#0E0E0E;border-radius:999px;padding:10px 12px 10px 28px">
+<a href="#" style="display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:20px"><span style="width:26px;height:26px;border-radius:50%;background:#FF6A13;display:inline-block;box-shadow:inset 0 0 0 7px #FF6A13,inset 0 0 0 10px #0E0E0E"></span>StreamingArgy</a>
+<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:15px">
+<a href="#" style="background:#FF6A13;color:#111;font-weight:600;padding:10px 18px;border-radius:999px">Home</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Marcas</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Ranking en vivo</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Canales</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Streams</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Superchats</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Face-Off</a>
+</div>
+<a href="#contacto" style="background:#fff;color:#111;font-weight:600;font-size:15px;padding:12px 22px;border-radius:999px">Solicitar reporte</a>
+</nav>
+
+<!-- HERO -->
+<section class="hero" style="display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:40px;align-items:center;padding:56px 8px 40px">
+<div>
+<div style="display:inline-flex;align-items:center;gap:8px;background:#fff;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:500"><span style="width:8px;height:8px;border-radius:50%;background:#C2410C"></span>Auditoría de pauta para agencias y marcas</div>
+<h1 style="margin:20px 0 0;font-size:68px;line-height:1.02;font-weight:700;letter-spacing:-0.02em">El PNT salió al aire.<br>¿Cuántos estaban mirando?</h1>
+<p style="margin:22px 0 0;font-size:21px;line-height:1.45;color:#444;max-width:560px">Detectamos automáticamente PNT, spots y menciones de marca en streamings argentinos y medimos cuánta gente los vio, minuto a minuto.</p>
+<div style="display:flex;gap:12px;margin-top:30px;flex-wrap:wrap">
+<a href="#contacto" style="background:#0E0E0E;color:#fff;font-weight:600;font-size:17px;padding:16px 28px;border-radius:999px">Solicitar reporte de muestra</a>
+<a href="#" style="background:#fff;color:#111;font-weight:600;font-size:17px;padding:16px 28px;border-radius:999px;border:1px solid #E4E0DA">Ver ranking de marcas</a>
+</div>
+<ol style="list-style:none;margin:40px 0 0;padding:0;display:flex;gap:28px;flex-wrap:wrap">
+<li style="display:flex;gap:12px;align-items:flex-start;max-width:200px"><span style="flex:none;width:34px;height:34px;border-radius:50%;background:#FF6A13;display:flex;align-items:center;justify-content:center;font-weight:700">1</span><span style="font-size:16px;line-height:1.35"><b>Detectamos</b> anuncios y menciones en canales de YouTube</span></li>
+<li style="display:flex;gap:12px;align-items:flex-start;max-width:200px"><span style="flex:none;width:34px;height:34px;border-radius:50%;background:#FF6A13;display:flex;align-items:center;justify-content:center;font-weight:700">2</span><span style="font-size:16px;line-height:1.35"><b>Identificamos</b> qué marca aparece y en qué momento</span></li>
+<li style="display:flex;gap:12px;align-items:flex-start;max-width:200px"><span style="flex:none;width:34px;height:34px;border-radius:50%;background:#FF6A13;display:flex;align-items:center;justify-content:center;font-weight:700">3</span><span style="font-size:16px;line-height:1.35"><b>Medimos</b> los espectadores concurrentes en ese instante</span></li>
+</ol>
+</div>
+
+<!-- Live sample card -->
+<div style="background:#fff;color:#111;border:1px solid #E4E0DA;border-radius:32px;padding:26px;display:flex;flex-direction:column;gap:18px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;align-items:center;gap:10px;font-size:15px"><span style="background:#B42318;color:#fff;font-weight:700;font-size:12px;padding:4px 10px;border-radius:999px">EN VIVO</span>LUZU TV</div>
+<span style="color:#444;font-size:14px">13 anuncios detectados</span>
+</div>
+<div style="font-size:19px;font-weight:600;line-height:1.3">NADIE DICE NADA: Nico Occhiato, Momi Giardina, Santi Talledo, Marcos Giles y Julia Ferreira</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<a href="#" style="display:grid;grid-template-columns:64px 1fr auto;gap:14px;align-items:center;background:#FFF1E8;border-radius:18px;padding:14px 16px"><span style="color:#B33F00;font-weight:700">17:09</span><span style="font-weight:600">Sagrada Madre</span><span style="font-size:15px;color:#444"><b style="color:#111;font-size:20px">168.088</b> espectadores</span></a>
+<a href="#" style="display:grid;grid-template-columns:64px 1fr auto;gap:14px;align-items:center;background:#FFF1E8;border-radius:18px;padding:14px 16px"><span style="color:#B33F00;font-weight:700">54:31</span><span style="font-weight:600">L'Oréal París</span><span style="font-size:15px;color:#444"><b style="color:#111;font-size:20px">203.079</b> espectadores</span></a>
+<a href="#" style="display:grid;grid-template-columns:64px 1fr auto;gap:14px;align-items:center;background:#FFF1E8;border-radius:18px;padding:14px 16px"><span style="color:#B33F00;font-weight:700">55:09</span><span style="font-weight:600">IOL</span><span style="font-size:15px;color:#444"><b style="color:#111;font-size:20px">203.320</b> espectadores</span></a>
+</div>
+<a href="#" style="align-self:flex-start;background:#FF6A13;color:#111;font-weight:600;padding:12px 22px;border-radius:999px;font-size:15px">Ver medición completa →</a>
+</div>
+</section>
+
+<!-- STATS -->
+<section class="stats" style="display:flex;gap:16px;margin:0 8px 56px">
+<div style="flex:1;background:#fff;border-radius:24px;padding:22px 26px"><div style="font-size:48px;font-weight:600;line-height:1">12</div><div style="margin-top:8px;font-size:16px;color:#444">canales monitoreados</div></div>
+<div style="flex:1;background:#fff;border-radius:24px;padding:22px 26px"><div style="font-size:48px;font-weight:600;line-height:1">[N]</div><div style="margin-top:8px;font-size:16px;color:#444">emisiones auditadas</div></div>
+<div style="flex:1;background:#fff;border-radius:24px;padding:22px 26px"><div style="font-size:48px;font-weight:600;line-height:1">[N]</div><div style="margin-top:8px;font-size:16px;color:#444">anuncios con timestamp</div></div>
+<div style="flex:1;background:#fff;border-radius:24px;padding:22px 26px"><div style="font-size:48px;font-weight:600;line-height:1">[N]</div><div style="margin-top:8px;font-size:16px;color:#444">marcas identificadas</div></div>
+</section>
+
+<!-- LISTING -->
+<section style="padding:0 8px">
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap">
+<div>
+<h2 style="margin:0;font-size:40px;font-weight:700;letter-spacing:-0.01em">Emisiones con anuncios medidos</h2>
+<p style="margin:8px 0 0;font-size:18px;color:#555">Elegí una emisión para ver cada anuncio y cómo cambió la audiencia en ese momento.</p>
+</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<span class="chip" style="background:#0E0E0E;color:#fff;border-color:#0E0E0E">Más recientes</span>
+<span class="chip">Más anuncios</span>
+<span class="chip">Mayor audiencia</span>
+</div>
+</div>
+
+<div style="display:grid;grid-template-columns:minmax(0,2.6fr) 110px 130px minmax(0,1.6fr) 150px;gap:20px;padding:28px 24px 10px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#666" class="row-head">
+<span>Emisión</span><span>Anuncios</span><span>Audiencia prom.</span><span>Marcas</span><span></span>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:12px">
+<a href="#" class="row" style="background:#CC4700;color:#fff">
+<div style="display:flex;gap:14px;align-items:center;min-width:0"><span style="flex:none;width:52px;height:52px;border-radius:50%;background:#0E0E0E;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">LZ</span><div style="min-width:0"><div style="font-size:13px;font-weight:700">● EN VIVO · LUZU TV</div><div style="font-size:18px;font-weight:600;line-height:1.25">NADIE DICE NADA: Nico Occhiato, Momi Giardina y más</div></div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">13</div><div style="font-size:13px">anuncios</div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px">espectadores</div></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span style="background:#fff;color:#111;border-radius:999px;padding:6px 12px;font-size:14px">Sagrada Madre</span><span style="background:#fff;color:#111;border-radius:999px;padding:6px 12px;font-size:14px">L'Oréal París</span><span style="background:#fff;color:#111;border-radius:999px;padding:6px 12px;font-size:14px">IOL</span></div>
+<span style="background:#0E0E0E;color:#fff;font-weight:600;font-size:15px;padding:13px 20px;border-radius:999px;text-align:center">Ver medición →</span>
+</a>
+
+<a href="#" class="row">
+<div style="display:flex;gap:14px;align-items:center;min-width:0"><span style="flex:none;width:52px;height:52px;border-radius:50%;background:#F1EEE9;display:flex;align-items:center;justify-content:center;font-weight:700">OL</span><div style="min-width:0"><div style="font-size:13px;font-weight:600;color:#555">OLGA</div><div style="font-size:18px;font-weight:600;line-height:1.25">[Título de la emisión]</div></div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">anuncios</div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">espectadores</div></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span></div>
+<span style="background:#0E0E0E;color:#fff;font-weight:600;font-size:15px;padding:13px 20px;border-radius:999px;text-align:center">Ver medición →</span>
+</a>
+
+<a href="#" class="row">
+<div style="display:flex;gap:14px;align-items:center;min-width:0"><span style="flex:none;width:52px;height:52px;border-radius:50%;background:#F1EEE9;display:flex;align-items:center;justify-content:center;font-weight:700">TF</span><div style="min-width:0"><div style="font-size:13px;font-weight:600;color:#555">Telefe</div><div style="font-size:18px;font-weight:600;line-height:1.25">[Título de la emisión]</div></div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">anuncios</div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">espectadores</div></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span></div>
+<span style="background:#0E0E0E;color:#fff;font-weight:600;font-size:15px;padding:13px 20px;border-radius:999px;text-align:center">Ver medición →</span>
+</a>
+
+<a href="#" class="row">
+<div style="display:flex;gap:14px;align-items:center;min-width:0"><span style="flex:none;width:52px;height:52px;border-radius:50%;background:#F1EEE9;display:flex;align-items:center;justify-content:center;font-weight:700">VX</span><div style="min-width:0"><div style="font-size:13px;font-weight:600;color:#555">Vorterix</div><div style="font-size:18px;font-weight:600;line-height:1.25">[Título de la emisión]</div></div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">anuncios</div></div>
+<div><div style="font-size:30px;font-weight:700;line-height:1">[N]</div><div style="font-size:13px;color:#555">espectadores</div></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span><span style="background:#F1EEE9;border-radius:999px;padding:6px 12px;font-size:14px">[Marca]</span></div>
+<span style="background:#0E0E0E;color:#fff;font-weight:600;font-size:15px;padding:13px 20px;border-radius:999px;text-align:center">Ver medición →</span>
+</a>
+</div>
+<div style="text-align:center;margin-top:20px"><a href="#" style="display:inline-block;background:#fff;border:1px solid #E4E0DA;font-weight:600;padding:14px 28px;border-radius:999px">Ver todas las emisiones</a></div>
+<p style="margin:18px 0 0;text-align:center;font-size:14px;color:#666">Información de emisiones y audiencia basada en datos de YouTube.</p>
+</section>
+
+<!-- CTA -->
+<section id="contacto" style="margin:56px 8px 0;background:#0E0E0E;color:#fff;border-radius:36px;padding:48px 48px;display:flex;justify-content:space-between;align-items:center;gap:32px;flex-wrap:wrap">
+<div style="max-width:700px"><div style="color:#FF8A4C;font-size:14px;font-weight:600;letter-spacing:.06em;text-transform:uppercase">Planes para agencias de medios y marcas</div>
+<h2 style="margin:12px 0 0;font-size:38px;line-height:1.1;font-weight:700">¿Querés auditar toda la pauta de tus clientes en streaming?</h2>
+<p style="margin:14px 0 0;font-size:18px;line-height:1.45;color:#ccc">Monitoreamos los canales donde pautan tus clientes, detectamos menciones de marca y de la competencia, y te entregamos reportes con audiencia y evidencia de cada aparición.</p></div>
+<a href="#" style="background:#FF6A13;color:#111;font-weight:700;font-size:18px;padding:18px 32px;border-radius:999px">Solicitar reporte de muestra</a>
+</section>
+</div>
+
+</body>
+</html>

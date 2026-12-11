@@ -274,3 +274,148 @@ export function formatUtcToArgentinaDateTime(dateStr?: string | null | Date): st
   }
 }
 
+/**
+ * Parses a UTC timestamp coming from the database (e.g. `public.live.start_date`)
+ * into true UTC epoch milliseconds without browser-local timezone drift.
+ */
+export function parseUtcDbTimestampMs(dateStr?: string | null | Date): number | null {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) {
+    return isNaN(dateStr.getTime()) ? null : dateStr.getTime();
+  }
+  const str = String(dateStr).trim();
+  if (!str) return null;
+
+  const match = str.match(
+    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+  );
+  if (match) {
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const day = parseInt(match[3], 10);
+    const hour = match[4] !== undefined ? parseInt(match[4], 10) : 0;
+    const minute = match[5] !== undefined ? parseInt(match[5], 10) : 0;
+    const second = match[6] !== undefined ? parseInt(match[6], 10) : 0;
+    return Date.UTC(year, month - 1, day, hour, minute, second);
+  }
+
+  const parsed = new Date(str).getTime();
+  return isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Converts a UTC database timestamp (`public.live.start_date`) into Argentina local
+ * wall-clock milliseconds encoded in the same naive-UTC space as `public.minute.scrape_date`
+ * (where `getUTCHours()` equals the Argentina local hour).
+ * Uses IANA `America/Argentina/Buenos_Aires` via `Intl.DateTimeFormat` so DST rules are respected.
+ */
+export function utcToArgentinaWallClockMs(dateStr?: string | null | Date): number | null {
+  const utcMs = parseUtcDbTimestampMs(dateStr);
+  if (utcMs === null) return null;
+
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(new Date(utcMs));
+    const map: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') {
+        map[part.type] = part.value;
+      }
+    }
+    const year = parseInt(map.year || '0', 10);
+    const month = parseInt(map.month || '1', 10);
+    const day = parseInt(map.day || '1', 10);
+    const hourRaw = parseInt(map.hour || '0', 10);
+    const hour = hourRaw === 24 ? 0 : hourRaw;
+    const minute = parseInt(map.minute || '0', 10);
+    const second = parseInt(map.second || '0', 10);
+    if (year > 0) {
+      return Date.UTC(year, month - 1, day, hour, minute, second);
+    }
+  } catch {
+    // Fallback to fixed GMT-3 if Intl timeZone is unavailable
+  }
+
+  return utcMs - 3 * 3600 * 1000;
+}
+
+/**
+ * Converts a UTC database timestamp (`public.live.start_date`) into an ISO string whose
+ * wall-clock fields represent Argentina local time (GMT-3, DST-aware), matching `public.minute.scrape_date`.
+ */
+export function utcToArgentinaIsoString(dateStr?: string | null | Date): string | null {
+  const arMs = utcToArgentinaWallClockMs(dateStr);
+  if (arMs === null) return null;
+  return new Date(arMs).toISOString();
+}
+
+/**
+ * Shifts a DB timestamp string (UTC or naive GMT-3 ISO/SQL) by an integer number of hours
+ * and returns the resulting ISO string.
+ */
+export function shiftDbTimestampByHours(
+  dateStr: string | null | undefined,
+  deltaHours: number
+): string | null {
+  const baseMs = parseUtcDbTimestampMs(dateStr);
+  if (baseMs === null || !Number.isFinite(deltaHours)) return null;
+  return new Date(baseMs + Math.round(deltaHours) * 3600 * 1000).toISOString();
+}
+
+/**
+ * Resolves the best Argentina wall-clock origin timestamp (ms) for syncing video/ad offsets
+ * against `public.minute.scrape_date` measurements (always stored in Argentina GMT-3).
+ *
+ * Handles three database cases for non-eternal streams:
+ * 1. Normal UTC `public.live.start_date` -> converted to GMT-3 when plausible near `firstMeasurementMs`.
+ * 2. Legacy rows where `public.live.start_date` was already stored in GMT-3 -> keeps literal wall-clock ms.
+ * 3. Corrupted/late `public.live.start_date` (e.g. >15m after `firstMeasurementMs`) -> anchors to
+ *    `firstMeasurementMs` so ads interpolate across real audience data instead of clamping to one edge.
+ */
+export function resolveAlignedStreamStartMs(
+  dateStr: string | null | undefined,
+  startDateIsUtc: boolean,
+  firstMeasurementMs: number | null
+): number | null {
+  const rawMs = parseUtcDbTimestampMs(dateStr);
+  if (rawMs === null) return firstMeasurementMs;
+
+  if (!startDateIsUtc) {
+    return rawMs;
+  }
+
+  const gmt3Ms = utcToArgentinaWallClockMs(dateStr);
+  if (firstMeasurementMs === null) {
+    return gmt3Ms ?? rawMs;
+  }
+
+  const MIN_BEFORE_MS = 60 * 60 * 1000;
+  const MAX_AFTER_MS = 15 * 60 * 1000;
+
+  const isPlausible = (candidateMs: number | null): candidateMs is number =>
+    candidateMs !== null &&
+    candidateMs >= firstMeasurementMs - MIN_BEFORE_MS &&
+    candidateMs <= firstMeasurementMs + MAX_AFTER_MS;
+
+  if (isPlausible(gmt3Ms)) {
+    return gmt3Ms;
+  }
+  if (isPlausible(rawMs)) {
+    return rawMs;
+  }
+
+  return firstMeasurementMs;
+}
+
+
+
+

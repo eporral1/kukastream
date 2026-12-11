@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamingArgy – El Observador 107.9 · 70 anuncios medidos</title>
+<meta name="description" content="Auditoría de 70 anuncios y PNTs en el en vivo de El Observador 107.9 con Luis Majul: 44 marcas, 3.401 espectadores promedio.">
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F7F5F2}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+.row-head{}.row{display:grid;grid-template-columns:minmax(0,2.6fr) 110px 130px minmax(0,1.6fr) 150px;gap:20px;align-items:center;background:#fff;border-radius:24px;padding:18px 24px}
+.chip{display:inline-flex;align-items:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid #E4E0DA;background:#fff;font-size:15px;color:#1a1a1a}
+@media (max-width:900px){.hero{grid-template-columns:1fr!important}.row{grid-template-columns:1fr!important}.row-head{display:none!important}.stats{flex-wrap:wrap}}
+
+.chip{cursor:pointer;font-family:inherit}
+.chip[aria-pressed="true"]{background:#0E0E0E;color:#fff;border-color:#0E0E0E}
+.ad{display:grid;grid-template-columns:96px minmax(0,1.3fr) 150px 70px minmax(0,2.2fr);gap:20px;align-items:center;background:#fff;border-radius:20px;padding:16px 24px}
+.tag{display:inline-block;border-radius:999px;padding:5px 12px;font-size:14px;font-weight:500;background:#F1EEE9;color:#111}
+.tag.pnt{background:#FFE3D1;color:#7A2A00}.tag.men{background:#fff;border:1px solid #111}.tag.aus{background:#0E0E0E;color:#fff}
+@media (max-width:900px){.ad{grid-template-columns:1fr!important;gap:8px}.ad-head{display:none!important}.kpis{flex-wrap:wrap}}
+
+.ad{display:none}
+.item{all:unset;box-sizing:border-box;display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;background:#fff;border:2px solid transparent;border-radius:18px;padding:14px 16px;cursor:pointer;font-family:inherit}
+.item:hover{background:#FAF7F3;border-color:#E4E0DA}
+.item:focus-visible{outline:3px solid #0E0E0E;outline-offset:2px}
+.item[aria-current="true"]{background:#FFF1E8;border-color:#CC4700}
+.play{justify-self:start;display:inline-flex;align-items:center;gap:6px;background:#0E0E0E;color:#fff;border-radius:999px;padding:6px 10px;font-size:15px;font-weight:600;white-space:nowrap}
+.item[aria-current="true"] .play{background:#CC4700}
+.q{font-size:14px;line-height:1.4;color:#444;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 480px;gap:28px;align-items:start}
+.panel{position:sticky;top:16px;height:calc(100vh - 32px);min-height:560px;display:flex;flex-direction:column;background:#F1EEE9;border-radius:32px;padding:20px}
+#list{overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-right:4px;flex:1}
+.chip{flex:none;white-space:nowrap;height:36px;padding:0 14px;font-size:14px}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}.panel{position:static;height:70vh}.kpis{flex-wrap:wrap}}
+</style>
+
+</head>
+<body>
+<div style="font-family:'Outfit',system-ui,sans-serif;background:#F7F5F2;color:#111;max-width:1440px;margin:0 auto;padding:16px 32px 64px">
+<nav style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#0E0E0E;border-radius:999px;padding:10px 12px 10px 28px">
+<a href="#" style="display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:20px"><span style="width:26px;height:26px;border-radius:50%;background:#FF6A13;display:inline-block;box-shadow:inset 0 0 0 7px #FF6A13,inset 0 0 0 10px #0E0E0E"></span>StreamingArgy</a>
+<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:15px">
+<a href="#" style="background:#FF6A13;color:#111;font-weight:600;padding:10px 18px;border-radius:999px">Home</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Marcas</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Ranking en vivo</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Canales</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Streams</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Superchats</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Face-Off</a>
+</div>
+<a href="#contacto" style="background:#fff;color:#111;font-weight:600;font-size:15px;padding:12px 22px;border-radius:999px">Solicitar reporte</a>
+</nav>
+<main class="layout" style="padding:28px 0 0">
+<div style="min-width:0">
+<a href="#" style="display:inline-block;font-weight:500;font-size:16px;background:#fff;border:1px solid #E4E0DA;border-radius:999px;padding:10px 18px">← Volver a marcas</a>
+<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:22px"><span style="background:#B42318;color:#fff;font-weight:700;font-size:12px;padding:4px 10px;border-radius:999px">EN VIVO</span><a href="#" style="font-weight:600;font-size:18px;text-decoration:underline">El Observador 107.9</a></div>
+<h1 style="margin:10px 0 18px;font-size:40px;line-height:1.08;font-weight:700;letter-spacing:-0.02em">#MAJUL1079 por El Observador 107.9 con Luis Majul</h1>
+
+<!-- EMBED: el iframe de YouTube va acá; el seek se engancha con los data-seconds de la lista -->
+<div style="position:relative;aspect-ratio:16/9;background:#0E0E0E;border-radius:28px;overflow:hidden">
+<iframe id="yt" src="https://www.youtube.com/embed/x9l8fuSC7B4?enablejsapi=1" title="Emisión de El Observador 107.9" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+</div>
+
+<div style="margin-top:16px;background:#fff;border-radius:24px;padding:18px 22px">
+<div style="display:flex;justify-content:space-between;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#555"><span>Línea de tiempo · cada marca es un anuncio</span><span>00:00 → 02:45:00</span></div>
+<div id="tl" style="position:relative;height:36px;margin-top:10px;background:#F1EEE9;border-radius:999px;overflow:hidden"></div>
+</div>
+
+<div style="margin-top:16px;background:#fff;border:2px solid #E4E0DA;border-radius:28px;padding:24px 28px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center">
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#555">Anuncio seleccionado</span><span id="np-type" class="tag" style="font-size:12px;padding:3px 10px"></span></div>
+<div id="np-brand" style="font-size:44px;font-weight:700;line-height:1.05;letter-spacing:-0.02em;margin-top:10px"></div>
+<div style="margin-top:10px;font-size:18px;color:#444"><b id="np-time" style="color:#B33F00;font-size:22px"></b> <span id="np-min"></span></div>
+</div>
+<div style="text-align:right"><div id="np-v" style="font-size:72px;font-weight:700;line-height:1;letter-spacing:-0.03em;color:#B33F00"></div><div style="font-size:16px;color:#444;margin-top:6px">espectadores en ese momento</div></div>
+</div>
+
+<div class="kpis" style="display:flex;gap:12px;margin-top:16px;flex-wrap:wrap">
+<div style="flex:1;min-width:130px;background:#fff;border-radius:20px;padding:16px 20px"><div style="font-size:34px;font-weight:600;line-height:1">70</div><div style="margin-top:6px;font-size:15px">anuncios</div></div><div style="flex:1;min-width:130px;background:#fff;border-radius:20px;padding:16px 20px"><div style="font-size:34px;font-weight:600;line-height:1">44</div><div style="margin-top:6px;font-size:15px">marcas únicas</div></div><div style="flex:1;min-width:130px;background:#fff;border-radius:20px;padding:16px 20px"><div style="font-size:34px;font-weight:600;line-height:1">3.401</div><div style="margin-top:6px;font-size:15px">espectadores prom.</div></div><div style="flex:1;min-width:130px;background:#fff;border-radius:20px;padding:16px 20px"><div style="font-size:34px;font-weight:600;line-height:1">3.719</div><div style="margin-top:6px;font-size:15px">pico</div></div>
+</div>
+</div>
+
+<aside class="panel" aria-label="Anuncios detectados">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="margin:0;font-size:26px;font-weight:700">Anuncios y PNTs</h2><span id="count" style="font-size:14px;color:#444"></span></div>
+<p style="margin:6px 0 0;font-size:15px;color:#444">Filtrá por marca. Cada anuncio muestra la hora del día y cuánta gente miraba. Tocá uno para ir a ese momento.</p>
+<div id="types" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-top:14px"></div>
+<label style="display:block;margin-top:10px"><span style="position:absolute;left:-9999px">Buscar marca</span><input id="q" type="search" placeholder="Buscar marca…" style="width:100%;height:42px;border-radius:999px;border:1px solid #E4E0DA;padding:0 18px;font-family:inherit;font-size:15px;background:#fff;box-sizing:border-box"></label>
+<div id="list"></div>
+</aside>
+</main>
+</div>
+<script>
+const RAW=`02:29|Onfit|Mención / Chivo|Salud|20|Hoy tenemos para regalar un pase onfit por un mes para que empieces a entrenar de una vez. Dale, ponete una pila.
+23:01|Cocos|PNT|Fintech / Bancos|19|Cocos te da la libertad de manejar tu dinero como quieras en una app 100% integrada. Elegí dónde y cómo invertir.
+36:53|Onfit|Mención / Chivo|Salud|19|quiero recordarte que hoy tenemos para regalar un pase on fit por un mes para que empieces a entrenar.
+43:27|Jack Motors|Auspicio|Automotriz|19|Jack Motors presenta sus nuevos vehículos en Argentina, todos los modelos y la amplia red de concesionarios en jacargentina.com.ar
+47:55|Live Seguros|PNT|Otros|20|está Live Seguros con el seguro de mascota, hogar, caución de alquiler y vida con ahorro para que lo que más te importa esté siempre protegido.
+53:47|Mercado Pago|Spot / Tanda|Fintech / Bancos|18|Podés dudar de todo, menos de la tarjeta de crédito Mercado Pago. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadolibbre.
+54:06|Prina|Spot / Tanda|Tecnología|23|Las pantallas LED de Prina transforman la manera en que tu marca se comunica. Prina potencia tu marca con soluciones LED para cada proyecto.
+54:19|Pan Nevares|Spot / Tanda|Otros|20|hay una marca de pan que está bajando los precios. En de bares no necesitamos bajar nada porque nacimos con pan a precio de pan.
+54:34|Galicia Asset Management|Spot / Tanda|Fintech / Bancos|20|Llegó el primer ETF argentino. Geforce MSC Merbal FCI ETF marca un hito en el mercado financiero del país.
+55:11|YPF|Spot / Tanda|Automotriz|20|El ION, el lubricante de IPF con tecnología extra Drive, extiende la vida útil de tu motor, brindando protección, limpieza y control térmico.
+55:31|Gobierno de Mar del Plata|Spot / Tanda|Turismo|18|La casa sobre el arroyo sigue abriendo sus puertas. Vení a descubrir una joya arquitectónica única en Mar del Plata.
+55:51|Santander|Spot / Tanda|Fintech / Bancos|20|Upime necesita un plan a su medida. Por eso, en Santander elegís el que más te convenga sin letra chica.
+56:16|Productos Bahía|Spot / Tanda|Otros|19|Los productos Bahía están en tu vida, en cada momento con tu familia. Bahía es saludable, es natural.
+56:42|Coppel|Spot / Tanda|Retail|20|En Copel encontrás todo, tecno, electroindumentaria y más. Accede al crédito Copel y paga cuotas fijas.
+56:58|Galicia Seguros|Spot / Tanda|Otros|20|a tu productor pedile Galicia Seguros y date ese aire de tranquilidad que estás buscando para tu pyme.
+57:18|North Beach|Spot / Tanda|Otros|18|Este verano, hacer realidad tu vida frente al mar en North Peach. A solo 11 km de Pinamar, descubrí nuestras nuevas villas.
+57:36|Movistar|Spot / Tanda|Telecomunicaciones|19|Con Movistar Fibra podés disfrutar de todos tus dispositivos conectados al mismo tiempo, sin lag ni microcortes.
+57:55|Mercado Pago|Spot / Tanda|Fintech / Bancos|18|Podés dudar de todo, menos de la tarjeta de crédito Mercado Pago. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadolibbre.
+01:04:33|Onfit|PNT|Salud|19|recordad que tenemos para regalar un pase de Onfit por un mes para que empieces a entrenar. Busca su gimnasio que te ofrezca mucho más.
+01:06:44|Segal Creaciones|PNT|Retail|20|Segal Creaciones, una empresa dedicada a la fabricación de uniformes que transforman la imagen de tu compañía.
+01:12:32|TH Florin More|PNT|Otros|18|Antes de decidir qué piso comprar, habla con la gente de TH Florin More. Te asesoran según tu proyecto.
+01:15:44|Productos Bahía|PNT|Otros|20|Hay marcas que están hace años en tu casa y Bahía es una de ellas. Desde hace más de tres décadas acompaña la mesa de los argentinos.
+01:19:38|Simons|Mención / Chivo|Retail|19|En Simons podés cargar el cupón cinco estrellas antes de cerrar tu compra y conseguir un 5% extra de descuento.
+01:24:23|Banco Macro|Spot / Tanda|Fintech / Bancos|19|nunca dejes de soñar en grande. Sonía en grande, pensá en macro.
+01:24:42|Poet|Spot / Tanda|Otros|21|Poet presenta Huellitas de Frescura, su nueva línea diseñada para hogares con mascotas.
+01:24:42|Galicia Seguros|Spot / Tanda|Otros|21|a tu productor. Pedile Galicia Seguros y date ese aire de tranquilidad que estás buscando para tu hogar.
+01:25:03|YPF|Spot / Tanda|Automotriz|19|Infinia Turboclean, poner siempre lo mejor.
+01:25:22|Banco Supervielle|Spot / Tanda|Fintech / Bancos|18|ahora con Superbiel, todas tus compras con tarjeta de crédito suman millas para volar por Argentina y el mundo.
+01:25:40|Gobierno de la Ciudad de Buenos Aires|Spot / Tanda|Gobierno / Pauta|19|Ya evitamos más de 1000 cortes de calles con los operativos antipiquetes, porque con ley y orden los porteños pueden volver a circular.
+01:25:59|Credelio Cats|Spot / Tanda|Salud|19|Hay una nueva solución contra las pulgas y garrapatas de tu gato. Credelio Cats es pequeño, sabroso y eficaz.
+01:26:18|Santander|Spot / Tanda|Fintech / Bancos|18|en Santander elegís el que más te convenga sin letra chica. Con el plan Light operá 100% digital.
+01:26:36|Productos Bahía|Spot / Tanda|Otros|19|Los productos Bahía están en tu vida, en cada momento con tu familia. Bahía es saludable, es natural.
+01:27:15|Edenor|Spot / Tanda|Otros|19|Climatizá solo los ambientes que estés usando. Viralicemos la buena energía. Súmate al consumo eficiente. Edenor.
+01:27:15|Banco Bind|Spot / Tanda|Fintech / Bancos|19|Bind. Somos más que un banco. Somos tu ventaja competitiva.
+01:27:15|Mercado Pago|Spot / Tanda|Fintech / Bancos|19|Podés dudar de todo. Menos de la tarjeta de crédito Mercado Pag. Es gratis posta y tenés hasta 12 cuotas sin interés.
+01:27:34|Sancor Salud|Spot / Tanda|Salud|18|Llegó Sancor Salud Corporate, la nueva solución de salud para empresas. Yo, Juan Martín del Potro, le pongo la firma.
+01:28:13|Banco Galicia|Spot / Tanda|Fintech / Bancos|19|Cuando la casa es tuya, hablas con propiedad, tenés préstamos hipotecarios. Tenés Galicia.
+01:28:32|Willard|Spot / Tanda|Automotriz|18|La batería es Willard. Mi batería. Willard.
+01:28:32|Mercado Pago|Spot / Tanda|Fintech / Bancos|18|Podés dudar de todo. Menos de la tarjeta de crédito Mercado Pav. Es gratis posta y tenés hasta 12 cuotas sin interés.
+01:59:22|Mercado Pago|Spot / Tanda|Fintech / Bancos|39|Mercado Pago presenta cuenta negocio. Pensada para los que no dejan de pensar en su negocio. Ahora, agrandar tu local es posible con un crédito inmediato
+02:00:01|PCR|Spot / Tanda|Otros|20|En PCR entendemos las necesidades de tu empresa y te ayudamos a optimizar los costos energéticos. Descubrí nuestras soluciones en renovables.
+02:00:21|Sancor Salud|Spot / Tanda|Salud|19|Llegó Sancor Salud Corporate, la nueva solución de salud para empresas. Yo, Juan Martín del Potro, le pongo la firma.
+02:00:40|Supervielle|Spot / Tanda|Fintech / Bancos|18|ahora con Supervielle, todas tus compras con tarjeta de crédito suman millas para volar por Argentina y el mundo. Aderite al programa Aerolíneas Plus
+02:00:58|Valvoline|Spot / Tanda|Automotriz|5|El lubricante americano Valvoline.
+02:00:58|Banco Nación|Spot / Tanda|Fintech / Bancos|38|Hace 135 años, Carlos Pellegrini fundó el Banco Nación porque sabía que Argentina necesitaba un banco para crecer y creer.
+02:01:36|YPF|Spot / Tanda|Automotriz|20|El ION, el lubricante de IPF con tecnología extra drive, extiende la vida útil de tu motor, brindando protección, limpieza y control térmico
+02:01:56|Mercado Pago|Spot / Tanda|Fintech / Bancos|18|Podés dudar de todo, menos de la tarjeta de crédito Mercado Pago. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadoolbre.
+02:02:14|Victoria Seguros|Spot / Tanda|Otros|19|En Victoria Seguros aseguramos tus valores siguiendo los nuestros. Victoria Seguros, pase lo que pase, una compañía del grupo vagón.
+02:02:33|Coto|Spot / Tanda|Retail|21|Hoy martes en Coto, exclusivo para compras online. Tenés 25% de descuento con tarjeta Visa prepaga de personal pay sin tope de reintegro.
+02:02:54|Edesur|Spot / Tanda|Otros|20|La energía de Edesur trabajamos todos los días para mejorar el servicio. Más obras, más tecnología, más cerca tuyo.
+02:03:14|Mercado Pago|Spot / Tanda|Fintech / Bancos|19|Podés dudar de todo, menos de la tarjeta de crédito Mercado Pago. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadolibbre.
+02:06:47|OnFit|Mención / Chivo|Otros|19|tenemos un pase on fit por un mes para que empieces a entrenar
+02:07:06|El bosque de los tesoros|Mención / Chivo|Otros|37|vamos a sortear este libro de Cami que nos dejó que se llama El bosque de los tesoros. Hay fáulas sobre el dinero, el primer libro de educación financiera para niños
+02:08:01|Chef Gourmet|PNT|Otros|19|Chef Gourmet, la solución saludable y sustentable para tu empresa. Viandas diseñadas por chefs y nutricionistas listas para disfrutar.
+02:13:04|Credelio|PNT|Otros|20|Te presento la solución más efectiva para tu mascota. Credelio es un comprimido sabroso que se administra mensualmente a tu perro y chau pulgas y garrapatas.
+02:16:15|El Trust Joyero Relojero|PNT|Retail|39|El Trust joyero relojero cumplió sus primeros 100 años. acompañando las familias argentinas. Puedes vender tus alajas de oro, brillantes y relojes
+02:25:34|Galicia Asset Management|Spot / Tanda|Fintech / Bancos|18|Llegó el primer ITF argentino. Geforce MSCS Merbal FCI ETF. Un fondo que reúne las acciones más representativas del país
+02:25:52|North Beach|Spot / Tanda|Otros|38|Vivir rodeado de naturaleza. Deportes y playa. North Beach. Golf Club, piscina, gimnasio, canchas de tenis paddle basket fútbol rugby open mall
+02:26:30|Movistar|Spot / Tanda|Telecomunicaciones|20|Con Movistar Fibra podés disfrutar de todos tus dispositivos conectados al mismo tiempo, sin lag ni microcortes.
+02:26:50|Mercado Pago|Spot / Tanda|Fintech / Bancos|20|Podés dudar de todo. Menos de la tarjeta de crédito Mercado Pag. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadolibbre.
+02:27:10|Poet|Spot / Tanda|Otros|21|Poet presenta Huellitas de Frescura, su nueva línea diseñada para hogares con mascotas. Su fórmula con control de olores detecta y neutraliza las moléculas de mal olor
+02:27:31|Banco Nación|Spot / Tanda|Fintech / Bancos|19|Hace 135 años, Carlos Pellegrini fundó el Banco Nación porque sabía que Argentina necesitaba un banco para crecer y creer.
+02:27:50|Coto|Spot / Tanda|Retail|19|Hoy martes en Coto, exclusivo en nuestras sucursales, tenés 25% de descuento sin tope con modo pagando con QR desde la app de tu banco.
+02:28:09|Santander|Spot / Tanda|Fintech / Bancos|18|Pyme necesita un plan a su medida. Por eso en Santander elegís el que más te convenga sin letra chica. Con el plan Light operas 100% digital.
+02:28:27|Mar del Plata|Spot / Tanda|Turismo|20|En Mar del Plata hay postales que no pasan desapercibidas... Pasá por el puerto y enamorate de su encanto. Mar del Plata, todo lo que sigue.
+02:28:47|Mercado Pago|Spot / Tanda|Fintech / Bancos|20|Podés dudar de todo, menos de la tarjeta de crédito Mercado Pag. Es gratis posta y tenés hasta 12 cuotas sin interés en Mercadoolbre.
+02:29:07|Productos Bahía|Spot / Tanda|Otros|40|Los productos Bahía están en tu vida, en cada momento con tu familia. Bahía es saludable, es natural. Con Bahía preparas comidas de calidad
+02:29:47|Banco Galicia|Spot / Tanda|Fintech / Bancos|21|Tus inversiones también pueden tener trato eminent. Invertir de forma fácil y segura desde la app Galicia con 100% de bonificación
+02:33:44|Sanatorio de la Trinidad Palermo|PNT|Salud|19|En el centro de diagnóstico por imágenes del sanatorio de la Trinidad Palermo, hay estudios que podés hacer sin turno
+02:43:04|PVCR|PNT|Otros|20|En PVCR se fabrican aberturas de PVC de calidad alemana que aislan de verdad. Chao ruido. Chao filtraciones. Haceme caso. Pedí tu presupuesto en pbcer.com.ar.`;
+/* DEMO: hora de inicio del stream y espectadores por anuncio son valores de ejemplo (reemplazar por datos reales) */
+const START=16*3600;
+const sec=t=>t.split(":").reverse().reduce((s,v,i)=>s+(+v)*60**i,0);
+const pad=n=>String(n).padStart(2,"0");
+const clock=s=>{const x=(START+s)%86400;return pad(Math.floor(x/3600))+":"+pad(Math.floor(x%3600/60))};
+const fmt=n=>n.toLocaleString("es-AR");
+const ADS=RAW.split("\n").map((l,i)=>{const p=l.split("|");const s=sec(p[0]);return{i,v:3000+((i*7919+137)%690),t:p[0],s,h:clock(s),b:p[1],ty:p[2],c:p[3],d:p[4]}});
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cls={"PNT":"pnt","Mención / Chivo":"men","Auspicio":"aus"};
+let brand="",text="",sel=0;
+const TOTAL=165*60;
+document.getElementById("tl").innerHTML=ADS.map(a=>`<span style="position:absolute;top:6px;bottom:6px;width:4px;border-radius:2px;background:#CC4700;left:${(a.s/TOTAL*100).toFixed(2)}%"></span>`).join("");
+function chips(){
+ const cnt={};ADS.forEach(a=>cnt[a.b]=(cnt[a.b]||0)+1);
+ const bs=Object.entries(cnt).sort((x,y)=>y[1]-x[1]||x[0].localeCompare(y[0]));
+ document.getElementById("types").innerHTML=[["",ADS.length,"Todas"],...bs.map(([b,n])=>[b,n,b])].map(([b,n,l])=>`<button class="chip" aria-pressed="${b===brand}" data-b="${esc(b)}">${esc(l)} · ${n}</button>`).join("");
+}
+function np(){const a=ADS[sel];const t=document.getElementById("np-type");t.textContent=a.ty;t.className="tag "+(cls[a.ty]||"");document.getElementById("np-brand").textContent=a.b;document.getElementById("np-time").textContent=a.h+" hs";document.getElementById("np-min").textContent="· minuto "+a.t+" del video";document.getElementById("np-v").textContent=fmt(a.v)}
+function render(){
+ const r=ADS.filter(a=>(!brand||a.b===brand)&&(!text||a.b.toLowerCase().includes(text)));
+ document.getElementById("count").textContent=r.length+" de "+ADS.length;
+ document.getElementById("list").innerHTML=r.map(a=>`<button class="item" data-i="${a.i}" data-seconds="${a.s}" aria-current="${a.i===sel}"><span><span style="display:flex;align-items:center;gap:6px;font-size:22px;font-weight:700;line-height:1"><svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true" style="flex:none"><path d="M1 0l9 5-9 5z" fill="currentColor"/></svg>${a.h}</span><span style="display:block;font-size:12px;color:#555;margin-top:5px">min ${a.t}</span></span><span style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;min-width:0"><b style="font-size:21px;font-weight:700;line-height:1.15;letter-spacing:-0.01em">${esc(a.b)}</b><span class="tag ${cls[a.ty]||""}" style="font-size:11px;font-weight:500;padding:2px 8px">${esc(a.ty)}</span></span><span style="text-align:right"><span style="display:block;font-size:30px;font-weight:700;line-height:1;letter-spacing:-0.01em">${fmt(a.v)}</span><span style="display:block;font-size:12px;color:#555;margin-top:4px">espectadores</span></span></button>`).join("")||'<p style="padding:16px">No hay anuncios con ese filtro.</p>';
+}
+document.addEventListener("click",e=>{
+ const c=e.target.closest(".chip");if(c){brand=c.dataset.b;chips();render();return}
+ const it=e.target.closest(".item");if(it){sel=+it.dataset.i;render();np()}
+});
+document.getElementById("q").addEventListener("input",e=>{text=e.target.value.trim().toLowerCase();render()});
+chips();render();np();
+</script>
+</body>
+</html>

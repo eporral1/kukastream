@@ -24,6 +24,7 @@ import {
   cancelVideoAdsAnalysis,
   getCachedVideoAds,
   updateVideoAdsClockOffset,
+  adjustStreamStartDateHours,
   updateSingleAd,
   shiftAllAdsTimestamps,
   deleteSingleAd,
@@ -43,6 +44,8 @@ import {
   getBrandsRanking,
   buildBrandStreamKey,
   findVideoIdsWithAdsCache,
+  findVideoAdsCacheEntries,
+  countAdsInEternalWindow,
 } from './src/utils/serverBrands.ts';
 
 dotenv.config();
@@ -2208,9 +2211,9 @@ const channelHandler = async (req: Request, res: Response) => {
           ...(liveStreamObj?.video_id ? [liveStreamObj.video_id] : []),
           ...finishedStreamsList.map((s: any) => s.video_id).filter(Boolean),
         ];
-        const [captionIds, adsCountMap] = await Promise.all([
+        const [captionIds, adsEntriesMap] = await Promise.all([
           findVideoIdsWithSavedCaptions(eternalVideoIds),
-          findVideoIdsWithAdsCache(eternalVideoIds),
+          findVideoAdsCacheEntries(eternalVideoIds),
         ]);
         if (liveStreamObj && liveStreamObj.video_id) {
           liveStreamObj.has_captions = captionIds.has(liveStreamObj.video_id);
@@ -2219,8 +2222,14 @@ const channelHandler = async (req: Request, res: Response) => {
             true,
             liveStreamObj.video_title
           );
-          liveStreamObj.brands_ads_count = adsCountMap.has(liveStreamObj.video_id)
-            ? adsCountMap.get(liveStreamObj.video_id)!
+          const adsEntry = adsEntriesMap.get(liveStreamObj.video_id);
+          liveStreamObj.brands_ads_count = adsEntry
+            ? countAdsInEternalWindow(
+                adsEntry,
+                liveStreamObj.video_start_date || liveStreamObj.start_date,
+                liveStreamObj.start_date,
+                liveStreamObj.scrape_date
+              )
             : null;
         }
         for (const stream of finishedStreamsList) {
@@ -2231,8 +2240,14 @@ const channelHandler = async (req: Request, res: Response) => {
               true,
               stream.video_title
             );
-            stream.brands_ads_count = adsCountMap.has(stream.video_id)
-              ? adsCountMap.get(stream.video_id)!
+            const adsEntry = adsEntriesMap.get(stream.video_id);
+            stream.brands_ads_count = adsEntry
+              ? countAdsInEternalWindow(
+                  adsEntry,
+                  stream.video_start_date || stream.start_date,
+                  stream.start_date,
+                  stream.scrape_date
+                )
               : null;
           }
         }
@@ -4120,6 +4135,49 @@ const detectAdsHandler = async (req: Request, res: Response) => {
     return;
   }
 
+  if (sourceParams.action === 'adjust_start_date') {
+    const providedToken = String(
+      sourceParams.admin_token ||
+        sourceParams.token ||
+        req.headers['x-admin-token'] ||
+        ''
+    ).trim();
+
+    if (providedToken !== '31415927') {
+      res.status(403).json({
+        success: false,
+        error: 'Se requiere token de administrador para modificar start_date.',
+      });
+      return;
+    }
+
+    const rawDeltaHours = Number(sourceParams.delta_hours ?? 0);
+    const safeDeltaHours = Number.isFinite(rawDeltaHours) ? Math.round(rawDeltaHours) : 0;
+    if (safeDeltaHours === 0 || Math.abs(safeDeltaHours) > 24) {
+      res.status(400).json({
+        success: false,
+        error: 'delta_hours debe ser un entero distinto de 0 (entre -24 y +24).',
+      });
+      return;
+    }
+
+    try {
+      const updated = await adjustStreamStartDateHours(videoId, safeDeltaHours);
+      res.json({
+        success: true,
+        video_id: videoId,
+        delta_hours: safeDeltaHours,
+        ...updated,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || 'Error al actualizar start_date.',
+      });
+    }
+    return;
+  }
+
   if (req.method === 'DELETE' || sourceParams.action === 'delete') {
     if (sourceParams.ad_id) {
       const adId = String(sourceParams.ad_id).trim();
@@ -4590,8 +4648,14 @@ async function startServer() {
           const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
           const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
           const baseUrl = resolveBaseUrl(req.headers as Record<string, string | string[] | undefined>);
-          const seo = await resolveRouteSeoMeta(cleanPath, baseUrl);
-          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(applySeoToHtml(transformed, seo));
+          const seo = await Promise.race([
+            resolveRouteSeoMeta(cleanPath, baseUrl),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+          res
+            .status(200)
+            .set({ 'Content-Type': 'text/html; charset=utf-8' })
+            .end(seo ? applySeoToHtml(transformed, seo) : transformed);
           return;
         } catch (e) {
           next(e);
@@ -4609,8 +4673,14 @@ async function startServer() {
       try {
         const rawHtml = fs.readFileSync(indexPath, 'utf-8');
         const baseUrl = resolveBaseUrl(req.headers as Record<string, string | string[] | undefined>);
-        const seo = await resolveRouteSeoMeta(req.path || '/', baseUrl);
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(applySeoToHtml(rawHtml, seo));
+        const seo = await Promise.race([
+          resolveRouteSeoMeta(req.path || '/', baseUrl),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+        ]);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .send(seo ? applySeoToHtml(rawHtml, seo) : rawHtml);
       } catch {
         res.sendFile(indexPath);
       }

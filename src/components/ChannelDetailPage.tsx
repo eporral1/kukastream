@@ -8,7 +8,7 @@ import { HeatmapTable } from './HeatmapTable';
 import { StreamLineChart } from './StreamLineChart';
 import { StreamCommentsModal } from './StreamCommentsModal';
 import { StreamVideoWithCaptions } from './StreamVideoWithCaptions';
-import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime } from '../utils/dateFilter';
+import { isOctober2026OrLater, formatArgentinaDateTime, formatArgentinaDateTimeWithSeconds, formatUtcToArgentinaDateTime, shiftDbTimestampByHours } from '../utils/dateFilter';
 import { ArrowLeft, ExternalLink, Calendar, Heart, Eye, MessageSquare, Users, Radio, RefreshCw, AlertCircle, Swords, Video, VideoOff, Megaphone, Sparkles, Subtitles, Square, ScanSearch, CheckCircle2, BarChart3, LineChart, Clock, Youtube } from 'lucide-react';
 import { SITE_NAME } from '../config/site';
 import { trackEvent, updateSeoMeta } from '../utils/analytics';
@@ -112,6 +112,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const [stopAdsSeqMap, setStopAdsSeqMap] = useState<Record<string, number>>({});
   const [analyzeFramesSeqMap, setAnalyzeFramesSeqMap] = useState<Record<string, number>>({});
   const [isAdminMode, setIsAdminMode] = useState<boolean>(() => hasChannelAdminToken());
+  const [adjustingStartDateMap, setAdjustingStartDateMap] = useState<Record<string, boolean>>({});
   const [showYouTubeAuthModal, setShowYouTubeAuthModal] = useState<boolean>(false);
   const [ytConnected, setYtConnected] = useState<boolean | null>(null);
   const [isLoadingChannel, setIsLoadingChannel] = useState<boolean>(true);
@@ -167,6 +168,125 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
   const toggleStreamChart = React.useCallback((key: string) => {
     setOpenChartMap((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
+
+  const handleAdjustStreamStartDate = React.useCallback(
+    async (
+      streamKey: string,
+      videoId: string,
+      deltaHours: -1 | 1,
+      scope: 'live' | 'past',
+      isEternalStream: boolean
+    ) => {
+      if (!isAdminMode || !videoId || adjustingStartDateMap[streamKey]) return;
+
+      const prevLiveStart = liveStream?.start_date;
+      const prevLiveVideoStart = liveStream?.video_start_date;
+      const prevPastSnapshots = new Map<string, { start_date?: string; video_start_date?: string }>();
+      if (scope === 'past') {
+        for (const s of pastStreams) {
+          if (s.video_id === videoId) {
+            prevPastSnapshots.set(`${s.video_id}_${s.start_date || ''}`, {
+              start_date: s.start_date,
+              video_start_date: s.video_start_date,
+            });
+          }
+        }
+      }
+
+      setAdjustingStartDateMap((prev) => ({ ...prev, [streamKey]: true }));
+
+      const applyShiftToStream = (s: Stream, dbStartDate?: string | null): Stream => {
+        if (dbStartDate && !isEternalStream) {
+          return {
+            ...s,
+            start_date: dbStartDate,
+            video_start_date: s.video_start_date ? dbStartDate : s.video_start_date,
+          };
+        }
+        const nextStart =
+          shiftDbTimestampByHours(s.start_date || s.scrape_date, deltaHours) || s.start_date;
+        const nextVideoStart = isEternalStream
+          ? s.video_start_date
+          : s.video_start_date
+          ? shiftDbTimestampByHours(s.video_start_date, deltaHours) || s.video_start_date
+          : s.video_start_date;
+        return {
+          ...s,
+          start_date: nextStart || s.start_date,
+          video_start_date: nextVideoStart,
+        };
+      };
+
+      if (scope === 'live') {
+        setLiveStream((prev) =>
+          prev && prev.video_id === videoId ? applyShiftToStream(prev) : prev
+        );
+      } else {
+        setPastStreams((prev) =>
+          prev.map((s) => (s.video_id === videoId ? applyShiftToStream(s) : s))
+        );
+      }
+
+      try {
+        const res = await fetch('/api/detect-ads', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-App-Client': 'streamingargy',
+            'X-Admin-Token': CHANNEL_ADMIN_TOKEN,
+          },
+          body: JSON.stringify({
+            action: 'adjust_start_date',
+            video_id: videoId,
+            delta_hours: deltaHours,
+            admin_token: CHANNEL_ADMIN_TOKEN,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.error || 'No se pudo actualizar start_date.');
+        }
+        if (data.updated && data.start_date && !isEternalStream) {
+          const exactStart = String(data.start_date);
+          if (scope === 'live') {
+            setLiveStream((prev) =>
+              prev && prev.video_id === videoId ? applyShiftToStream(prev, exactStart) : prev
+            );
+          } else {
+            setPastStreams((prev) =>
+              prev.map((s) => (s.video_id === videoId ? applyShiftToStream(s, exactStart) : s))
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('[ChannelDetailPage] Error adjusting start_date:', err);
+        if (scope === 'live') {
+          setLiveStream((prev) =>
+            prev && prev.video_id === videoId
+              ? { ...prev, start_date: prevLiveStart || prev.start_date, video_start_date: prevLiveVideoStart }
+              : prev
+          );
+        } else {
+          setPastStreams((prev) =>
+            prev.map((s) => {
+              if (s.video_id !== videoId) return s;
+              const match = Array.from(prevPastSnapshots.values())[0];
+              return match
+                ? { ...s, start_date: match.start_date || s.start_date, video_start_date: match.video_start_date }
+                : s;
+            })
+          );
+        }
+      } finally {
+        setAdjustingStartDateMap((prev) => {
+          const next = { ...prev };
+          delete next[streamKey];
+          return next;
+        });
+      }
+    },
+    [isAdminMode, adjustingStartDateMap, liveStream, pastStreams]
+  );
 
   const closeStreamAds = React.useCallback((key: string) => {
     setOpenAdsMap((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
@@ -613,11 +733,51 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                       En Directo
                     </span>
                     <span>•</span>
-                    <span>
-                      Iniciado:{' '}
-                      {(channel.type === 'eternal' || liveStream.type === 'eternal'
-                        ? formatArgentinaDateTime(liveStream.start_date)
-                        : formatUtcToArgentinaDateTime(liveStream.start_date)) || 'Hoy'}
+                    <span className="inline-flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        Iniciado:{' '}
+                        {(channel.type === 'eternal' || liveStream.type === 'eternal'
+                          ? formatArgentinaDateTime(liveStream.start_date)
+                          : formatUtcToArgentinaDateTime(liveStream.start_date)) || 'Hoy'}
+                      </span>
+                      {isAdminMode && liveStream.video_id && (
+                        <span className="inline-flex items-center rounded border border-gray-200 bg-gray-50 overflow-hidden font-mono text-[11px]">
+                          <button
+                            type="button"
+                            disabled={Boolean(adjustingStartDateMap[`live_${liveStream.video_id}`])}
+                            onClick={() =>
+                              handleAdjustStreamStartDate(
+                                `live_${liveStream.video_id}`,
+                                liveStream.video_id,
+                                -1,
+                                'live',
+                                channel.type === 'eternal' || liveStream.type === 'eternal'
+                              )
+                            }
+                            title="Restar 1 hora al start_date"
+                            className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            -1h
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(adjustingStartDateMap[`live_${liveStream.video_id}`])}
+                            onClick={() =>
+                              handleAdjustStreamStartDate(
+                                `live_${liveStream.video_id}`,
+                                liveStream.video_id,
+                                1,
+                                'live',
+                                channel.type === 'eternal' || liveStream.type === 'eternal'
+                              )
+                            }
+                            title="Sumar 1 hora al start_date"
+                            className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 border-l border-gray-200 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            +1h
+                          </button>
+                        </span>
+                      )}
                     </span>
                     {/*(liveStream.actual_start || isAdminMode) && (
                       <span
@@ -926,6 +1086,8 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                   videoTitle={liveStream.video_title}
                   startDate={liveStream.start_date}
                   videoStartDate={liveStream.video_start_date}
+                  startDateIsUtc={!(channel.type === 'eternal' || liveStream.type === 'eternal')}
+                  isEternal={channel.type === 'eternal' || liveStream.type === 'eternal'}
                   endDate={liveStream.scrape_date}
                   isLive={true}
                   timelinePoints={
@@ -938,6 +1100,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                         ]
                       : activeLiveChartPoints
                   }
+                  programTimelinePoints={activeLiveChartPoints}
                   showVideo={Boolean(openVideoMap[liveKey])}
                   onRequestShowVideo={() => showStreamVideo(liveKey)}
                   showAds={Boolean(openAdsMap[liveKey])}
@@ -1111,11 +1274,51 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                         </span>*/}
                         <span>•</span>
                         <Calendar className="w-3.5 h-3.5" />
-                        <span>
-                          Fecha de emisión:{' '}
-                          {channel.type === 'eternal' || pastStream.type === 'eternal'
-                            ? formatArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)
-                            : formatUtcToArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)}
+                        <span className="inline-flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            Fecha de emisión:{' '}
+                            {channel.type === 'eternal' || pastStream.type === 'eternal'
+                              ? formatArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)
+                              : formatUtcToArgentinaDateTime(pastStream.start_date || pastStream.scrape_date)}
+                          </span>
+                          {isAdminMode && pastStream.video_id && (
+                            <span className="inline-flex items-center rounded border border-gray-200 bg-gray-50 overflow-hidden font-mono text-[11px]">
+                              <button
+                                type="button"
+                                disabled={Boolean(adjustingStartDateMap[pastKey])}
+                                onClick={() =>
+                                  handleAdjustStreamStartDate(
+                                    pastKey,
+                                    pastStream.video_id,
+                                    -1,
+                                    'past',
+                                    channel.type === 'eternal' || pastStream.type === 'eternal'
+                                  )
+                                }
+                                title="Restar 1 hora al start_date"
+                                className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                -1h
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(adjustingStartDateMap[pastKey])}
+                                onClick={() =>
+                                  handleAdjustStreamStartDate(
+                                    pastKey,
+                                    pastStream.video_id,
+                                    1,
+                                    'past',
+                                    channel.type === 'eternal' || pastStream.type === 'eternal'
+                                  )
+                                }
+                                title="Sumar 1 hora al start_date"
+                                className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-200 hover:text-gray-900 border-l border-gray-200 disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                +1h
+                              </button>
+                            </span>
+                          )}
                         </span>
                         {/*(pastStream.actual_start || isAdminMode) && (
                           <span
@@ -1397,6 +1600,8 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                     videoTitle={pastStream.video_title}
                     startDate={pastStream.start_date}
                     videoStartDate={pastStream.video_start_date}
+                    startDateIsUtc={!(channel.type === 'eternal' || pastStream.type === 'eternal')}
+                    isEternal={channel.type === 'eternal' || pastStream.type === 'eternal'}
                     endDate={pastStream.scrape_date}
                     isLive={false}
                     timelinePoints={
@@ -1411,6 +1616,7 @@ export const ChannelDetailPage: React.FC<ChannelDetailPageProps> = ({
                           ]
                         : chartData
                     }
+                    programTimelinePoints={chartData}
                     showVideo={isPastVidOn}
                     onRequestShowVideo={() => showStreamVideo(pastKey)}
                     showAds={isPastAdsOn}
