@@ -19,6 +19,9 @@ import { Home2Page } from './components/Home2Page';
 import { HomeV2Page } from './components/HomeV2Page';
 import { BrandsRankingV2Page } from './components/BrandsRankingV2Page';
 import { BrandStreamDetailV2Page } from './components/BrandStreamDetailV2Page';
+import { RankingV2Page } from './components/RankingV2Page';
+import { ChannelsV2Page } from './components/ChannelsV2Page';
+import { ChannelDetailV2Page } from './components/ChannelDetailV2Page';
 import { Medicion2Page } from './components/Medicion2Page';
 import { Footer } from './components/Footer';
 import { CategoryTag, Stream, Channel } from './types';
@@ -221,10 +224,10 @@ export default function App({ initialData }: AppProps) {
     }
   }, [resolvedInitialData]);
 
-  // Initial fetch on /ranking & category change
+  // Initial fetch on /ranking & /v2/ranking & category change
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath === '/ranking') {
+    if (cleanPath === '/ranking' || cleanPath === '/v2/ranking') {
       fetchLiveData(
         Boolean(resolvedInitialData?.isPrerendered && (resolvedInitialData?.streams?.length || 0) > 0)
       );
@@ -239,10 +242,10 @@ export default function App({ initialData }: AppProps) {
     }
   }, [currentPath, channelsList.length, fetchChannelsData]);
 
-  // Real Database Polling on /ranking every 5 minutes
+  // Real Database Polling on /ranking & /v2/ranking every 5 minutes
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (!autoRefresh || cleanPath !== '/ranking') return;
+    if (!autoRefresh || (cleanPath !== '/ranking' && cleanPath !== '/v2/ranking')) return;
 
     const interval = setInterval(() => {
       fetchLiveData(true); // background silent update
@@ -257,7 +260,7 @@ export default function App({ initialData }: AppProps) {
     setIsRefreshing(true);
     setIsDbErrorDismissed(false);
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath === '/ranking') {
+    if (cleanPath === '/ranking' || cleanPath === '/v2/ranking') {
       fetchLiveData(false);
     } else if (cleanPath === '/channels' || cleanPath.startsWith('/face-off')) {
       fetchChannelsData().finally(() => setIsRefreshing(false));
@@ -418,6 +421,8 @@ export default function App({ initialData }: AppProps) {
   }, [currentPath]);
   const isHome2 = normalizedPath === '/home2';
   const isHomeV2 = normalizedPath === '/v2';
+  const isRankingV2 = normalizedPath === '/v2/ranking';
+  const isChannelsV2 = normalizedPath === '/v2/channels';
   const isBrandsRankingV2 = normalizedPath === '/v2/brands/ranking';
   const isBrandStreamDetailV2 =
     normalizedPath.startsWith('/v2/brands/') &&
@@ -443,8 +448,11 @@ export default function App({ initialData }: AppProps) {
     : null;
 
   const isChannelDetail = normalizedPath.startsWith('/channel/');
+  const isChannelDetailV2 = normalizedPath.startsWith('/v2/channel/');
   const currentChannelIdentifier = isChannelDetail
     ? decodeURIComponent(normalizedPath.replace('/channel/', '')).toLowerCase()
+    : isChannelDetailV2
+    ? decodeURIComponent(normalizedPath.replace('/v2/channel/', '')).toLowerCase()
     : null;
 
   const currentChannel = useMemo(() => {
@@ -556,7 +564,7 @@ export default function App({ initialData }: AppProps) {
     const cleanPath = (currentPath || '/').split('?')[0];
     let routeDesc: string | undefined = undefined;
 
-    if (cleanPath === '/channels' && channelsList.length > 0) {
+    if ((cleanPath === '/channels' || cleanPath === '/v2/channels') && channelsList.length > 0) {
       const names = Array.from(
         new Set(
           channelsList
@@ -567,7 +575,7 @@ export default function App({ initialData }: AppProps) {
       if (names.length > 0) {
         routeDesc = names.join(', ');
       }
-    } else if (isChannelDetail && currentChannel) {
+    } else if ((isChannelDetail || isChannelDetailV2) && currentChannel) {
       const chHandle = (currentChannel.channel || '').toLowerCase();
       const chId = (currentChannel.channel_id || '').toLowerCase();
       const matchingTitles = [...streams, ...recentStreams]
@@ -585,7 +593,9 @@ export default function App({ initialData }: AppProps) {
 
     trackPageView(
       currentPath,
-      isChannelDetail && !currentChannel ? undefined : currentChannel?.channel_name,
+      (isChannelDetail || isChannelDetailV2) && !currentChannel
+        ? undefined
+        : currentChannel?.channel_name,
       routeDesc
     );
 
@@ -603,12 +613,12 @@ export default function App({ initialData }: AppProps) {
           'Detalle de auditoría de pauta publicitaria, testigos en video sincronizados, share of voice por marca y evolución minuto a minuto de audiencia.',
       });
     }
-  }, [currentPath, currentChannel, isChannelDetail, channelsList, streams, recentStreams]);
+  }, [currentPath, currentChannel, isChannelDetail, isChannelDetailV2, channelsList, streams, recentStreams]);
 
-  // Update /ranking meta description with visible channel names and broadcast titles
+  // Update /ranking & /v2/ranking meta description with visible channel names and broadcast titles
   useEffect(() => {
     const cleanPath = (currentPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (cleanPath !== '/ranking') return;
+    if (cleanPath !== '/ranking' && cleanPath !== '/v2/ranking') return;
 
     const visibleLive = sortedLiveStreams.slice(0, 10);
     const visibleRecent = recentStreams;
@@ -677,7 +687,7 @@ export default function App({ initialData }: AppProps) {
           navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
         }}
         onNavigateBrandsRanking={() => navigate('/v2/brands/ranking')}
-        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -703,7 +713,82 @@ export default function App({ initialData }: AppProps) {
           const qs = params.toString();
           navigate(`/v2/brands/${encodeURIComponent(streamKey)}${qs ? `?${qs}` : ''}`);
         }}
-        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateContact={(reason) =>
+          navigate(
+            reason === 'Reporte de audiencia'
+              ? '/contacto?motivo=reporte'
+              : '/contacto'
+          )
+        }
+      />
+    );
+  }
+
+  if (isRankingV2) {
+    return (
+      <>
+        <RankingV2Page
+          streams={streams}
+          recentStreams={recentStreams}
+          lastUpdate={lastUpdate}
+          isLoading={isLoadingStreams}
+          isRefreshing={isRefreshing}
+          dbError={dbError}
+          onRefresh={handleManualRefresh}
+          onNavigate={navigate}
+          onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+          onOpenComments={(s) => setSelectedCommentsStream(s)}
+          onNavigateContact={(reason) =>
+            navigate(
+              reason === 'Reporte de audiencia'
+                ? '/contacto?motivo=reporte'
+                : '/contacto'
+            )
+          }
+          onShareTwitter={hasChannelAdminToken() ? handleShareTwitter : undefined}
+          isCapturing={isCapturing}
+        />
+        {selectedCommentsStream && (
+          <StreamCommentsModal
+            stream={selectedCommentsStream}
+            isOpen={Boolean(selectedCommentsStream)}
+            onClose={() => setSelectedCommentsStream(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (isChannelsV2) {
+    return (
+      <ChannelsV2Page
+        channels={channelsList}
+        onChannelsLoaded={setChannelsList}
+        onNavigate={navigate}
+        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
+        onNavigateContact={(reason) =>
+          navigate(
+            reason === 'Reporte de audiencia'
+              ? '/contacto?motivo=reporte'
+              : '/contacto'
+          )
+        }
+      />
+    );
+  }
+
+  if (isChannelDetailV2 && currentChannel) {
+    return (
+      <ChannelDetailV2Page
+        key={currentChannel.channel_id || currentChannel.channel}
+        channel={currentChannel}
+        liveStream={currentChannelLiveStream}
+        onBack={() => navigate('/v2/ranking')}
+        onNavigate={navigate}
+        onNavigateBrandStream={(streamKey) =>
+          navigate(`/v2/brands/${encodeURIComponent(streamKey)}`)
+        }
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'
@@ -724,7 +809,7 @@ export default function App({ initialData }: AppProps) {
         initialSeekSec={seekQueryParam}
         onBack={() => navigate('/v2/')}
         onNavigate={navigate}
-        onNavigateChannel={(handle) => navigate(`/channel/${handle}`)}
+        onNavigateChannel={(handle) => navigate(`/v2/channel/${handle}`)}
         onNavigateContact={(reason) =>
           navigate(
             reason === 'Reporte de audiencia'

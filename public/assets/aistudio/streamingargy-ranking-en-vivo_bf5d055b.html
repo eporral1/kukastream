@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamingArgy – Ranking en vivo de streamings</title>
+<meta name="description" content="Ranking en vivo, métricas de audiencia concurrente en tiempo real, likes, superchats y estadísticas de canales de streaming de Argentina.">
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F7F5F2}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+.row-head{}.row{display:grid;grid-template-columns:minmax(0,2.6fr) 110px 130px minmax(0,1.6fr) 150px;gap:20px;align-items:center;background:#fff;border-radius:24px;padding:18px 24px}
+.chip{display:inline-flex;align-items:center;height:40px;padding:0 18px;border-radius:999px;border:1px solid #E4E0DA;background:#fff;font-size:15px;color:#1a1a1a}
+@media (max-width:900px){.hero{grid-template-columns:1fr!important}.row{grid-template-columns:1fr!important}.row-head{display:none!important}.stats{flex-wrap:wrap}}
+
+.chip{cursor:pointer;font-family:inherit}
+.chip[aria-pressed="true"]{background:#0E0E0E;color:#fff;border-color:#0E0E0E}
+.ad{display:grid;grid-template-columns:96px minmax(0,1.3fr) 150px 70px minmax(0,2.2fr);gap:20px;align-items:center;background:#fff;border-radius:20px;padding:16px 24px}
+.tag{display:inline-block;border-radius:999px;padding:5px 12px;font-size:14px;font-weight:500;background:#F1EEE9;color:#111}
+.tag.pnt{background:#FFE3D1;color:#7A2A00}.tag.men{background:#fff;border:1px solid #111}.tag.aus{background:#0E0E0E;color:#fff}
+@media (max-width:900px){.ad{grid-template-columns:1fr!important;gap:8px}.ad-head{display:none!important}.kpis{flex-wrap:wrap}}
+
+.ad{display:none}
+.item{all:unset;box-sizing:border-box;display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;background:#fff;border:2px solid transparent;border-radius:18px;padding:14px 16px;cursor:pointer;font-family:inherit}
+.item:hover{background:#FAF7F3;border-color:#E4E0DA}
+.item:focus-visible{outline:3px solid #0E0E0E;outline-offset:2px}
+.item[aria-current="true"]{background:#FFF1E8;border-color:#CC4700}
+.play{justify-self:start;display:inline-flex;align-items:center;gap:6px;background:#0E0E0E;color:#fff;border-radius:999px;padding:6px 10px;font-size:15px;font-weight:600;white-space:nowrap}
+.item[aria-current="true"] .play{background:#CC4700}
+.q{font-size:14px;line-height:1.4;color:#444;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 480px;gap:28px;align-items:start}
+.panel{position:sticky;top:16px;height:calc(100vh - 32px);min-height:560px;display:flex;flex-direction:column;background:#F1EEE9;border-radius:32px;padding:20px}
+#list{overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-right:4px;flex:1}
+.chip{height:36px;padding:0 14px;font-size:14px}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}.panel{position:static;height:70vh}.kpis{flex-wrap:wrap}}
+
+.brand{background:#fff;border-radius:22px;border:2px solid transparent;overflow:hidden}
+.brand.open{border-color:#CC4700}
+.bh{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;grid-template-columns:64px minmax(0,1fr) 110px 110px 190px 36px;gap:18px;align-items:center;padding:18px 24px;font-family:inherit}
+.bh:hover{background:#FAF7F3}.bh:focus-visible{outline:3px solid #0E0E0E;outline-offset:-3px}
+.rank{width:48px;height:48px;border-radius:50%;background:#F1EEE9;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px}
+.r1 .rank{background:#CC4700;color:#fff}.r2 .rank,.r3 .rank{background:#0E0E0E;color:#fff}
+.num{font-size:28px;font-weight:700;line-height:1}.lab{font-size:13px;color:#555;margin-top:4px}
+.chev{width:36px;height:36px;border-radius:50%;background:#F1EEE9;display:flex;align-items:center;justify-content:center;transition:transform .2s}
+.open .chev{transform:rotate(180deg);background:#CC4700;color:#fff}
+.bb{background:#FFF8F3;padding:6px 24px 22px 106px;border-top:1px solid #F0E3D8}
+.bb h3{margin:14px 0 10px;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:#555;font-weight:600}
+.pr{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.2fr) 190px;gap:18px;align-items:center;background:#fff;border-radius:16px;padding:12px 18px;margin-top:8px}
+.bar{height:8px;border-radius:99px;background:#F1EEE9;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:#CC4700;border-radius:99px}
+.ph{display:grid;grid-template-columns:64px minmax(0,1fr) 110px 110px 190px 36px;gap:18px;padding:22px 24px 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#666}
+@media (max-width:1000px){.bh,.ph{grid-template-columns:48px minmax(0,1fr) auto 36px}.bh>.c-a,.bh>.c-e,.ph{display:none}.pr{grid-template-columns:1fr 1fr}.bb{padding:6px 14px 18px}}
+
+.ch{background:#fff;border-radius:22px;display:grid;grid-template-columns:56px 64px minmax(0,1fr) 210px 210px;gap:18px;align-items:center;padding:18px 24px;text-decoration:none;color:inherit;border:2px solid transparent}
+.ch:hover{background:#FAF7F3;border-color:#E4E0DA}.ch:focus-visible{outline:3px solid #0E0E0E;outline-offset:2px}
+.chh{display:grid;grid-template-columns:56px 64px minmax(0,1fr) 210px 210px;gap:18px;padding:22px 24px 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#666}
+.ch.r1 .rank{background:#CC4700;color:#fff}.ch.r2 .rank,.ch.r3 .rank{background:#0E0E0E;color:#fff}
+.av{width:64px;height:64px;border-radius:50%;background:#F1EEE9;border:2px solid #E4E0DA;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;overflow:hidden;position:relative}.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.live{display:inline-flex;align-items:center;gap:6px;background:#B42318;color:#fff;font-weight:700;font-size:11px;padding:3px 9px;border-radius:999px;letter-spacing:.03em}
+.dot{width:8px;height:8px;border-radius:50%;background:#C2410C;display:inline-block}
+.bdg{display:inline-flex;align-items:center;gap:6px;background:#F1EEE9;border-radius:999px;padding:4px 11px;font-size:13px;font-weight:500;color:#111}.bdg b{font-weight:700}
+@media (max-width:900px){.chh{display:none}.ch,.chh{grid-template-columns:44px 56px minmax(0,1fr)}.ch>.rank,.ch>.av{grid-row:span 3}.ch>.v{grid-column:3;text-align:left!important;display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}}
+</style>
+
+</head>
+<body>
+<div style="font-family:'Outfit',system-ui,sans-serif;background:#F7F5F2;color:#111;max-width:1440px;margin:0 auto;padding:16px 32px 64px">
+<nav style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#0E0E0E;border-radius:999px;padding:10px 12px 10px 28px">
+<a href="#" style="display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:20px"><span style="width:26px;height:26px;border-radius:50%;background:#FF6A13;display:inline-block;box-shadow:inset 0 0 0 7px #FF6A13,inset 0 0 0 10px #0E0E0E"></span>StreamingArgy</a>
+<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:15px">
+<a href="#" style="background:#FF6A13;color:#111;font-weight:600;padding:10px 18px;border-radius:999px">Home</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Marcas</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Ranking en vivo</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Canales</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Streams</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Superchats</a>
+<a href="#" style="color:#ddd;padding:10px 16px">Face-Off</a>
+</div>
+<a href="#contacto" style="background:#fff;color:#111;font-weight:600;font-size:15px;padding:12px 22px;border-radius:999px">Solicitar reporte</a>
+</nav>
+<main style="padding:32px 8px 0">
+<header style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+<div><div style="display:flex;align-items:center;gap:10px"><span class="live">EN VIVO</span><span style="font-size:15px;color:#555">Actualizado hace 5 segundos</span></div>
+<h1 style="margin:10px 0 0;font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-0.02em">Ranking en vivo</h1></div>
+<p style="margin:0;font-size:18px;line-height:1.4;color:#444;max-width:520px">Espectadores actuales y actividad en el chat de los streams argentinos que están al aire ahora.</p>
+</header>
+
+<section id="kpis" style="display:flex;gap:14px;margin:26px 0 34px;flex-wrap:wrap"></section>
+
+<section>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+<label style="flex:1;min-width:240px;max-width:420px"><span style="position:absolute;left:-9999px">Buscar canal</span><input id="q" type="search" placeholder="Buscar canal o stream…" style="width:100%;height:48px;border-radius:999px;border:1px solid #E4E0DA;padding:0 22px;font-family:inherit;font-size:16px;background:#fff;box-sizing:border-box"></label>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="font-size:15px;color:#555">Ordenar por</span><span id="sorts" style="display:contents"></span></div>
+</div>
+<div class="chh"><span>Puesto</span><span></span><span>Canal</span><span style="text-align:right">Espectadores ahora</span><span style="text-align:right">Actividad en el chat</span></div>
+<div id="list" style="display:flex;flex-direction:column;gap:10px"></div>
+<p style="margin:20px 0 0;text-align:center;font-size:14px;color:#666">Información de emisiones y audiencia basada en datos de YouTube.</p>
+</section>
+</main></div>
+<script>
+const RAW=`LUZU TV|luzutv|NADIE DICE NADA: Nico Occhiato, Momi Giardina, Santi Talledo, Marcos Giles y Julia Ferreira|203320|18450|142300|6.8
+OLGA|olgaenvivo_|[Título del stream en vivo]|171408|15210|118900|6.1
+Vorterix|VorterixOficial|[Título del stream en vivo]|58230|6120|31400|5.2
+Infobae|Infobae|[Título del stream en vivo]|31870|2980|12800|2.9
+Urbana Play 104.3 FM|UrbanaPlayFM|[Título del stream en vivo]|24415|3340|20900|4.4
+El Destape|ElDestapeTV|[Título del stream en vivo]|18902|1905|9700|3.5
+GELATINA|SomosGelatina|[Título del stream en vivo]|12760|1480|14200|5.8
+Carajo|carajostream|[Título del stream en vivo]|9344|1102|4800|3.9
+BLENDER|estoesblender|[Título del stream en vivo]|6180|824|3100|4.7
+Neura Media|NeuraMedia|[Título del stream en vivo]|4967|610|2400|3.1
+El Observador 107.9|ElObservador107.9|#MAJUL1079 por El Observador 107.9 con Luis Majul|3719|402|1250|4.2
+Telefe|Telefe|[Título del stream en vivo]|2105|288|640|2.4`;
+/* DEMO: cifras de ejemplo (l=likes, m=mensajes totales, a=actividad del chat: % de espectadores que escriben). Reemplazar por datos en vivo.
+   LOGO(handle): devolver la URL del logo del canal; si queda vacío se muestran las iniciales. */
+const LOGO=h=>"";
+const C=RAW.split("\n").map(l=>{const p=l.split("|");return{n:p[0],h:p[1],t:p[2],v:+p[3],l:+p[4],m:+p[5],a:+p[6]}});
+const fmt=n=>n.toLocaleString("es-AR");
+const pct=n=>n.toLocaleString("es-AR",{minimumFractionDigits:1,maximumFractionDigits:1})+"%";
+const chat=c=>Math.round(c.v*c.a/100);
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ini=n=>n.replace(/[^A-Za-zÁ-ú0-9 ]/g,"").split(" ").filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+let sort="v",text="";
+const sum=k=>C.reduce((a,c)=>a+c[k],0);
+function kpis(){
+ const k=(n,l,s)=>`<div style="flex:1;min-width:170px;${s||"background:#fff"};border-radius:22px;padding:18px 22px"><div style="font-size:38px;font-weight:600;line-height:1">${n}</div><div style="margin-top:6px;font-size:15px">${l}</div></div>`;
+ document.getElementById("kpis").innerHTML=k(fmt(sum("v")),"espectadores en vivo","background:#CC4700;color:#fff")+k(C.length,"streams en vivo")+k(fmt(sum("l")),"likes")+k(fmt(sum("m")),"mensajes")+k(pct(C.reduce((x,c)=>x+chat(c),0)/sum("v")*100),"actividad en el chat");
+}
+const SORTS=[["v","Espectadores actuales"],["a","Actividad en el chat"]];
+function sorts(){document.getElementById("sorts").innerHTML=SORTS.map(s=>`<button class="chip" aria-pressed="${s[0]===sort}" data-s="${s[0]}">${s[1]}</button>`).join("")}
+function render(){
+ const mx=Math.max(...C.map(c=>c.v));
+ const r=[...C].sort((a,b)=>b[sort]-a[sort]).map((c,i)=>({...c,r:i+1})).filter(c=>!text||(c.n+" "+c.t).toLowerCase().includes(text));
+ document.getElementById("list").innerHTML=r.map(c=>{const lg=LOGO(c.h);return `<a href="https://streamingargy.live/channel/@${encodeURI(c.h)}" class="ch r${c.r}"><span class="rank">${c.r}</span><span class="av" aria-hidden="true">${ini(c.n)}${lg?`<img src="${esc(lg)}" alt="" loading="lazy" onerror="this.remove()">`:""}</span><span style="min-width:0"><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:22px;line-height:1.15;letter-spacing:-0.01em">${esc(c.n)}</b><span class="live">EN VIVO</span></span><span style="display:block;font-size:14px;color:#555;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.t)}</span><span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><span class="bdg"><b>${fmt(c.l)}</b> likes</span><span class="bdg"><b>${fmt(c.m)}</b> mensajes</span></span><span class="bar" style="display:block"><i style="width:${(c.v/mx*100).toFixed(1)}%"></i></span></span><span class="v" style="text-align:right"><span style="display:block;font-size:36px;font-weight:700;line-height:1;letter-spacing:-0.01em;color:#B33F00">${fmt(c.v)}</span><span style="display:block" class="lab">espectadores ahora</span></span><span class="v" style="text-align:right"><span style="display:block;font-size:36px;font-weight:700;line-height:1;letter-spacing:-0.01em;color:#111">${pct(c.a)}</span><span style="display:block" class="lab">${fmt(chat(c))} espectadores</span></span></a>`}).join("")||'<p style="padding:24px;font-size:18px">No hay canales con esa búsqueda.</p>';
+}
+document.addEventListener("click",e=>{const s=e.target.closest(".chip");if(s){sort=s.dataset.s;sorts();render()}});
+document.getElementById("q").addEventListener("input",e=>{text=e.target.value.trim().toLowerCase();render()});
+kpis();sorts();render();
+</script>
+</body>
+</html>

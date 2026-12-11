@@ -78,8 +78,8 @@ interface BrandStreamDetailV2PageProps {
 const NAV_ITEMS = [
   { label: 'Home', path: '/v2/', isActive: true },
   { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
-  { label: 'Canales', path: '/channels', isActive: false },
+  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
+  { label: 'Canales', path: '/v2/channels', isActive: false },
   { label: 'Streams', path: '/streams', isActive: false },
   { label: 'Superchats', path: '/superchats', isActive: false },
   { label: 'Face-Off', path: '/face-off', isActive: false },
@@ -398,6 +398,8 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
   const appliedInitialSelectRef = useRef<string>('');
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const selectedItemRef = useRef<HTMLDivElement | null>(null);
+  const videoEmbedWrapperRef = useRef<HTMLDivElement | null>(null);
+  const rightPanelRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const syncToken = () => setIsAdminMode(hasChannelAdminToken());
@@ -1699,12 +1701,48 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
   const chartLikes = useMemo(() => chartData.map((d) => d.likes), [chartData]);
   const chartComments = useMemo(() => chartData.map((d) => d.comments_count), [chartData]);
 
+  const alignEmbedWithRightPanel = useCallback(() => {
+    const videoEl = videoEmbedWrapperRef.current;
+    if (!videoEl || typeof window === 'undefined') return;
+
+    let targetTop = 16;
+    const asideEl = rightPanelRef.current;
+    if (asideEl) {
+      const style = window.getComputedStyle(asideEl);
+      if (style.position === 'sticky') {
+        const parsedTop = parseFloat(style.top);
+        if (Number.isFinite(parsedTop)) {
+          targetTop = parsedTop;
+        }
+      }
+    }
+
+    const videoRect = videoEl.getBoundingClientRect();
+    if (Math.abs(videoRect.top - targetTop) <= 8) {
+      return;
+    }
+
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const desiredScrollY = Math.max(
+      0,
+      Math.min(maxScrollY, window.scrollY + videoRect.top - targetTop)
+    );
+    if (Math.abs(window.scrollY - desiredScrollY) <= 8) {
+      return;
+    }
+
+    window.scrollTo({ top: desiredScrollY, behavior: 'smooth' });
+  }, []);
+
   const handleSelectAd = useCallback(
-    (ad: DetectedAdItem) => {
+    (ad: DetectedAdItem, shouldAlignEmbed = false) => {
       setSelectedAdId(ad.id);
       performReadyPlayerSeek(ad.start_sec, true);
+      if (shouldAlignEmbed) {
+        alignEmbedWithRightPanel();
+      }
     },
-    [performReadyPlayerSeek]
+    [performReadyPlayerSeek, alignEmbedWithRightPanel]
   );
 
   const handleNavClick = (e: React.MouseEvent, path: string) => {
@@ -1900,7 +1938,7 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
                 )}
 
                 <a
-                  href={`/channel/${detail.channel.channel}`}
+                  href={`/v2/channel/${detail.channel.channel}`}
                   onClick={(e) => {
                     e.preventDefault();
                     onNavigateChannel(detail.channel.channel);
@@ -1957,7 +1995,10 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
               </h1>
 
               {/* YOUTUBE EMBED */}
-              <div className="relative aspect-video bg-[#0E0E0E] rounded-[28px] overflow-hidden">
+              <div
+                ref={videoEmbedWrapperRef}
+                className="relative aspect-video bg-[#0E0E0E] rounded-[28px] overflow-hidden"
+              >
                 <div ref={playerContainerRef} className="absolute inset-0 w-full h-full" />
               </div>
 
@@ -2374,6 +2415,7 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
 
             {/* RIGHT COLUMN: STICKY ADS PANEL */}
             <aside
+              ref={rightPanelRef}
               aria-label="Anuncios detectados"
               className="lg:sticky lg:top-4 h-[75vh] lg:h-[calc(100vh-32px)] min-h-[560px] flex flex-col bg-[#F1EEE9] rounded-[32px] p-5"
             >
@@ -2474,13 +2516,13 @@ export const BrandStreamDetailV2Page: React.FC<BrandStreamDetailV2PageProps> = (
                         onClick={(e) => {
                           const target = e.target as HTMLElement | null;
                           if (target?.closest('button, input, a')) return;
-                          handleSelectAd(ad);
+                          handleSelectAd(ad, true);
                         }}
                         onKeyDown={(e) => {
                           if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            handleSelectAd(ad);
+                            handleSelectAd(ad, true);
                           }
                         }}
                         className={`w-full rounded-[18px] px-4 py-3.5 border-2 transition-colors cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E0E0E] ${

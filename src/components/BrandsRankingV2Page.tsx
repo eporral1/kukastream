@@ -26,8 +26,8 @@ const INITIAL_VISIBLE_BRANDS = 40;
 const NAV_ITEMS = [
   { label: 'Home', path: '/v2/', isActive: false },
   { label: 'Marcas', path: '/v2/brands/ranking', isActive: true },
-  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
-  { label: 'Canales', path: '/channels', isActive: false },
+  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
+  { label: 'Canales', path: '/v2/channels', isActive: false },
   { label: 'Streams', path: '/streams', isActive: false },
   { label: 'Superchats', path: '/superchats', isActive: false },
   { label: 'Face-Off', path: '/face-off', isActive: false },

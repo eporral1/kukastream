@@ -166,8 +166,8 @@ interface HomeV2PageProps {
 const NAV_ITEMS = [
   { label: 'Home', path: '/v2/', isActive: true },
   { label: 'Marcas', path: '/v2/brands/ranking', isActive: false },
-  { label: 'Ranking en vivo', path: '/ranking', isActive: false },
-  { label: 'Canales', path: '/channels', isActive: false },
+  { label: 'Ranking en vivo', path: '/v2/ranking', isActive: false },
+  { label: 'Canales', path: '/v2/channels', isActive: false },
   { label: 'Streams', path: '/streams', isActive: false },
   { label: 'Superchats', path: '/superchats', isActive: false },
   { label: 'Face-Off', path: '/face-off', isActive: false },
@@ -631,18 +631,33 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                   >
                     <div className="flex justify-between items-center gap-3 flex-wrap">
                       <div className="flex items-center gap-2.5 text-[15px] font-medium text-[#111111] min-w-0">
-                        {isHeroSampleLive ? (
-                          <span className="bg-[#B42318] text-white font-bold text-[12px] px-2.5 py-1 rounded-full shrink-0 tracking-wide">
-                            EN VIVO
-                          </span>
+                        {heroSample.thumb && !failedThumbKeys[`hero-${heroSample.stream_key}`] ? (
+                          <img
+                            src={heroSample.thumb}
+                            alt={heroSample.channel_name}
+                            onError={() =>
+                              setFailedThumbKeys((prev) => ({
+                                ...prev,
+                                [`hero-${heroSample.stream_key}`]: true,
+                              }))
+                            }
+                            className="w-9 h-9 rounded-full object-cover border border-[#E4E0DA] bg-[#F1EEE9] shrink-0"
+                          />
                         ) : (
-                          <span className="bg-[#B42318] text-white font-bold text-[12px] px-2.5 py-1 rounded-full shrink-0 tracking-wide">
-                            MUESTRA REAL
+                          <span className="w-9 h-9 rounded-full bg-[#F1EEE9] text-[#111111] border border-[#E4E0DA] font-bold text-[13px] flex items-center justify-center shrink-0">
+                            {getChannelInitials(heroSample.channel_name)}
                           </span>
                         )}
-                        <span className="truncate font-semibold">{heroSample.channel_name}</span>
+                        <span className="truncate font-semibold text-[16px]">
+                          {heroSample.channel_name}
+                        </span>
+                        {isHeroSampleLive && (
+                          <span className="bg-[#B42318] text-white font-bold text-[11px] px-2.5 py-0.5 rounded-full shrink-0 tracking-wide">
+                            EN VIVO
+                          </span>
+                        )}
                       </div>
-                      <span className="text-[#444444] text-[14px] tabular-nums shrink-0">
+                      <span className="text-[#555555] text-[14px] tabular-nums shrink-0">
                         {formatNumber(heroSample.total_ads)}{' '}
                         {heroSample.total_ads === 1 ? 'anuncio detectado' : 'anuncios detectados'}
                       </span>
@@ -691,18 +706,18 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                             }}
                             className={`grid grid-cols-[64px_1fr_auto] gap-3.5 items-center rounded-[18px] px-4 py-3.5 transition-colors group ${
                               isMatchedAd
-                                ? 'bg-[#FFE4D1] ring-1 ring-[#FF6A13]'
-                                : 'bg-[#FFF1E8] hover:bg-[#FFE4D1]'
+                                ? 'bg-[#F1EEE9] ring-1 ring-[#CC4700]'
+                                : 'bg-[#F7F5F2] hover:bg-[#F1EEE9]'
                             }`}
                           >
-                            <span className="text-[#B33F00] font-bold text-[15px] tabular-nums">
+                            <span className="text-[#555555] font-semibold text-[15px] tabular-nums">
                               {formatOffsetTime(ad.start_sec)}
                             </span>
-                            <span className="font-semibold text-[15px] sm:text-[16px] text-[#111111] group-hover:text-[#B33F00] transition-colors truncate">
+                            <span className="font-semibold text-[15px] sm:text-[16px] text-[#111111] group-hover:text-[#CC4700] transition-colors truncate">
                               {ad.brand}
                             </span>
-                            <span className="text-[14px] sm:text-[15px] text-[#444444] whitespace-nowrap tabular-nums">
-                              <b className="text-[#111111] text-[18px] sm:text-[20px] font-bold">
+                            <span className="text-[14px] sm:text-[15px] text-[#555555] whitespace-nowrap tabular-nums">
+                              <b className="text-[#CC4700] text-[18px] sm:text-[20px] font-bold">
                                 {formatNumber(ad.viewers)}
                               </b>{' '}
                               <span className="hidden sm:inline">espectadores</span>
@@ -1055,7 +1070,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                           );
                         }
                       }}
-                      className="grid grid-cols-1 lg:grid-cols-[minmax(0,2.6fr)_110px_130px_minmax(0,1.7fr)_56px] gap-4 lg:gap-5 items-center rounded-[24px] px-5 py-4 lg:px-6 lg:py-[18px] bg-white text-[#111111] border border-transparent hover:bg-[#CC4700] hover:text-white transition-colors duration-150 cursor-pointer group"
+                      className="grid grid-cols-1 lg:grid-cols-[minmax(0,2.6fr)_110px_130px_minmax(0,1.7fr)_56px] gap-4 lg:gap-5 items-center rounded-[24px] px-5 py-4 lg:px-6 lg:py-[18px] bg-white text-[#111111] border border-transparent hover:bg-[#FAF7F3] hover:border-[#E4E0DA] transition-colors duration-150 cursor-pointer group"
                     >
                       {/* Col 1: Emisión */}
                       <div className="flex gap-3.5 items-center min-w-0">
@@ -1069,28 +1084,28 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                                 [stream.stream_key]: true,
                               }))
                             }
-                            className="flex-none w-[52px] h-[52px] rounded-full object-cover bg-[#F1EEE9] border border-[#E4E0DA] group-hover:border-white/30 group-hover:bg-[#0E0E0E] transition-colors"
+                            className="flex-none w-[52px] h-[52px] rounded-full object-cover bg-[#F1EEE9] border border-[#E4E0DA] transition-colors"
                           />
                         ) : (
-                          <span className="flex-none w-[52px] h-[52px] rounded-full flex items-center justify-center font-bold text-[16px] bg-[#F1EEE9] text-[#111111] group-hover:bg-[#0E0E0E] group-hover:text-white transition-colors">
+                          <span className="flex-none w-[52px] h-[52px] rounded-full flex items-center justify-center font-bold text-[16px] bg-[#F1EEE9] text-[#111111] transition-colors">
                             {getChannelInitials(stream.channel_name)}
                           </span>
                         )}
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap text-[13px] font-semibold text-[#555555] group-hover:text-white/95 transition-colors">
+                          <div className="flex items-center gap-2 flex-wrap text-[13px] font-semibold text-[#555555]">
                             <span>
                               {isLive ? `● EN VIVO · ${stream.channel_name}` : stream.channel_name}
                             </span>
                             {formattedDate && (
-                              <span className="font-normal text-[#777777] group-hover:text-white/80 transition-colors">
+                              <span className="font-normal text-[#777777]">
                                 · {formattedDate}
                               </span>
                             )}
                             {hasGovAds && (
                               <span
                                 title={govAdsTitle}
-                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide bg-[#B42318] text-white group-hover:bg-[#0E0E0E] transition-colors"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide bg-[#B42318] text-white"
                               >
                                 Pauta estatal
                               </span>
@@ -1100,7 +1115,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                           <a
                             href={detailHref}
                             onClick={(e) => e.preventDefault()}
-                            className="block mt-0.5 text-[17px] lg:text-[18px] font-semibold leading-[1.25] line-clamp-2"
+                            className="block mt-0.5 text-[17px] lg:text-[18px] font-semibold leading-[1.25] text-[#111111] group-hover:text-[#CC4700] transition-colors line-clamp-2"
                             title={stream.video_title}
                           >
                             {stream.video_title || 'Emisión'}
@@ -1111,19 +1126,19 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                       {/* Col 2 & 3 on mobile side-by-side, desktop separate grid cells */}
                       <div className="grid grid-cols-2 gap-4 lg:contents">
                         <div>
-                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums">
+                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums text-[#111111]">
                             {formatNumber(stream.ads_count)}
                           </div>
-                          <div className="mt-1 text-[13px] text-[#555555] group-hover:text-white/85 transition-colors">
+                          <div className="mt-1 text-[13px] text-[#555555]">
                             {stream.ads_count === 1 ? 'anuncio' : 'anuncios'}
                           </div>
                         </div>
 
                         <div>
-                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums">
+                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums text-[#111111]">
                             {formatNumber(stream.avg_viewers)}
                           </div>
-                          <div className="mt-1 text-[13px] text-[#555555] group-hover:text-white/85 transition-colors">
+                          <div className="mt-1 text-[13px] text-[#555555]">
                             espectadores
                           </div>
                         </div>
@@ -1146,14 +1161,14 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                                 });
                                 onNavigateBrandStream(stream.stream_key, { brand });
                               }}
-                              className="rounded-full px-3 py-1.5 text-[13px] sm:text-[14px] font-medium transition-colors cursor-pointer max-w-[160px] truncate bg-[#F1EEE9] text-[#111111] group-hover:bg-white group-hover:text-[#111111] hover:bg-[#FFF1E8] hover:text-[#B33F00]"
+                              className="rounded-full px-3 py-1.5 text-[13px] sm:text-[14px] font-medium transition-colors cursor-pointer max-w-[160px] truncate bg-[#F1EEE9] text-[#111111] hover:bg-[#FFE3D1] hover:text-[#7A2A00]"
                               title={`Ver apariciones de ${brand}`}
                             >
                               {brand}
                             </button>
                           ))}
                           {extraBrandsCount > 0 && (
-                            <span className="rounded-full px-2.5 py-1.5 text-[13px] font-medium tabular-nums bg-[#F7F5F2] text-[#555555] group-hover:bg-white/20 group-hover:text-white transition-colors">
+                            <span className="rounded-full px-2.5 py-1.5 text-[13px] font-medium tabular-nums bg-[#F7F5F2] text-[#555555]">
                               +{extraBrandsCount}
                             </span>
                           )}
@@ -1163,7 +1178,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                         <span
                           aria-label="Ver medición"
                           title="Ver medición"
-                          className="flex-none inline-flex items-center justify-center w-11 h-11 rounded-full bg-[#0E0E0E] text-white lg:justify-self-end transition-transform group-hover:translate-x-0.5"
+                          className="flex-none inline-flex items-center justify-center w-11 h-11 rounded-full bg-[#0E0E0E] group-hover:bg-[#FF6A13] text-white lg:justify-self-end transition-all group-hover:translate-x-0.5"
                         >
                           <ArrowRight className="w-5 h-5" />
                         </span>
