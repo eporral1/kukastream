@@ -714,7 +714,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                 }}
                 className="inline-flex items-center justify-center bg-[#0E0E0E] hover:bg-[#242424] text-white font-semibold text-[16px] sm:text-[17px] px-7 py-4 rounded-full transition-colors cursor-pointer"
               >
-                Solicitar reporte de muestra
+                Solicitar reporte
               </a>
 
               <a
@@ -726,7 +726,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                 }}
                 className="inline-flex items-center justify-center bg-white hover:bg-[#F1EEE9] text-[#111111] font-semibold text-[16px] sm:text-[17px] px-7 py-4 rounded-full border border-[#E4E0DA] transition-colors cursor-pointer"
               >
-                Ver ranking de marcas
+                Ranking de marcas
               </a>
             </div>
 
