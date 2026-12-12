@@ -20,6 +20,7 @@ import { trackEvent, updateSeoMeta } from '../utils/analytics';
 import { isStreamTitleBlocked } from '../config/streamFilters';
 import brandsHeroSamplesData from '../data/brandsHeroSamples.json';
 import { registerChannelsInCache } from '../utils/channelCache';
+import { hasChannelAdminToken } from '../utils/channelAdminToken';
 
 function formatOffsetTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -174,6 +175,158 @@ const NAV_ITEMS = [
 ];
 
 const INITIAL_VISIBLE_ROWS = 12;
+const MAX_MEASURED_BRAND_CHIPS = 12;
+
+interface TwoLineBrandChipsProps {
+  brands: string[];
+  streamKey: string;
+  channel: string;
+  onSelectBrand: (brand: string) => void;
+}
+
+const TwoLineBrandChips: React.FC<TwoLineBrandChipsProps> = ({
+  brands,
+  streamKey,
+  channel,
+  onSelectBrand,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
+  const candidateBrands = useMemo(
+    () => (brands || []).slice(0, MAX_MEASURED_BRAND_CHIPS),
+    [brands]
+  );
+  const [visibleCount, setVisibleCount] = useState<number>(() =>
+    Math.min(candidateBrands.length, 3)
+  );
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const measureEl = measureRef.current;
+    if (!container || !measureEl) return;
+
+    const computeVisible = () => {
+      const availableWidth = container.clientWidth;
+      if (availableWidth <= 0 || candidateBrands.length === 0) return;
+
+      const chipEls = measureEl.querySelectorAll<HTMLElement>('[data-brand-chip]');
+      const plusEl = measureEl.querySelector<HTMLElement>('[data-plus-chip]');
+      const gap = 6; // Tailwind gap-1.5
+      const chipWidths = Array.from(chipEls).map((el) =>
+        Math.ceil(el.getBoundingClientRect().width)
+      );
+      const plusWidth = plusEl ? Math.ceil(plusEl.getBoundingClientRect().width) : 38;
+
+      const fitsTwoLines = (count: number, includePlus: boolean): boolean => {
+        let row = 1;
+        let used = 0;
+
+        const place = (w: number): boolean => {
+          const itemW = Math.min(w, availableWidth);
+          if (used === 0) {
+            used = itemW;
+            return true;
+          }
+          if (used + gap + itemW <= availableWidth) {
+            used += gap + itemW;
+            return true;
+          }
+          if (row < 2) {
+            row = 2;
+            used = itemW;
+            return true;
+          }
+          return false;
+        };
+
+        for (let i = 0; i < count; i++) {
+          if (!place(chipWidths[i] || 0)) return false;
+        }
+        if (includePlus) {
+          if (!place(plusWidth)) return false;
+        }
+        return true;
+      };
+
+      const totalCount = brands.length;
+      let best = 1;
+      for (let k = candidateBrands.length; k >= 1; k--) {
+        const hasExtra = totalCount > k;
+        if (fitsTwoLines(k, hasExtra)) {
+          best = k;
+          break;
+        }
+      }
+      setVisibleCount((prev) => (prev === best ? prev : best));
+    };
+
+    computeVisible();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => computeVisible());
+      ro.observe(container);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener('resize', computeVisible);
+    return () => window.removeEventListener('resize', computeVisible);
+  }, [brands.length, candidateBrands]);
+
+  const visibleBrands = brands.slice(0, visibleCount);
+  const extraCount = Math.max(0, brands.length - visibleBrands.length);
+
+  return (
+    <div ref={containerRef} className="relative flex-1 flex gap-1.5 flex-wrap min-w-0">
+      <div
+        ref={measureRef}
+        aria-hidden="true"
+        className="invisible pointer-events-none absolute left-0 top-0 flex flex-nowrap gap-1.5 h-0 overflow-hidden"
+      >
+        {candidateBrands.map((brand) => (
+          <span
+            key={brand}
+            data-brand-chip
+            className="rounded-full px-2.5 py-1 text-[13px] font-medium whitespace-nowrap max-w-[130px] truncate shrink-0"
+          >
+            {brand}
+          </span>
+        ))}
+        <span
+          data-plus-chip
+          className="rounded-full px-2.5 py-1 text-[13px] font-medium tabular-nums whitespace-nowrap shrink-0"
+        >
+          +{Math.max(9, brands.length)}
+        </span>
+      </div>
+
+      {visibleBrands.map((brand) => (
+        <button
+          key={brand}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            trackEvent('open_brand_stream_detail', {
+              stream_key: streamKey,
+              channel,
+              brand,
+              source: 'v2_home_brand_chip',
+            });
+            onSelectBrand(brand);
+          }}
+          className="rounded-full px-2.5 py-1 text-[13px] font-medium transition-colors cursor-pointer max-w-[130px] truncate bg-[#F1EEE9] text-[#111111] hover:bg-[#FFE3D1] hover:text-[#7A2A00]"
+          title={`Ver apariciones de ${brand}`}
+        >
+          {brand}
+        </button>
+      ))}
+      {extraCount > 0 && (
+        <span className="rounded-full px-2.5 py-1 text-[13px] font-medium tabular-nums bg-[#F7F5F2] text-[#555555]">
+          +{extraCount}
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const HomeV2Page: React.FC<HomeV2PageProps> = ({
   initialBrand,
@@ -196,7 +349,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBrand, setSelectedBrand] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<BrandsSortOption>('recent');
+  const [sortBy, setSortBy] = useState<BrandsSortOption>('viewers');
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
@@ -241,7 +394,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
     if (heroSamplesPool.length <= 1 || isHeroPaused) return;
     const timer = window.setInterval(() => {
       setHeroSampleIndex((prev) => (prev + 1) % heroSamplesPool.length);
-    }, 3800);
+    }, 2500);
     return () => window.clearInterval(timer);
   }, [heroSamplesPool.length, isHeroPaused]);
 
@@ -577,6 +730,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
               </a>
             </div>
 
+            {/*
             <ol className="list-none mt-10 p-0 flex flex-wrap gap-7">
               <li className="flex gap-3 items-start max-w-[205px]">
                 <span className="flex-none w-[34px] h-[34px] rounded-full bg-[#FF6A13] text-white flex items-center justify-center font-bold text-[15px]">
@@ -605,6 +759,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                 </span>
               </li>
             </ol>
+            */}
           </div>
 
           {/* Right Live/Sample Measurement Card */}
@@ -858,19 +1013,19 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
           <div className="flex justify-between items-end gap-5 flex-wrap">
             <div>
               <h2 className="text-[32px] sm:text-[40px] font-bold tracking-[-0.01em] leading-tight text-[#111111]">
-                Emisiones con anuncios medidos
+                Últimas emisiones auditadas
               </h2>
               <p className="mt-2 text-[16px] sm:text-[18px] text-[#555555]">
-                Elegí una emisión para ver cada anuncio y cómo cambió la audiencia en ese momento.
+                Menciones detectadas y métricas de audiencia en cada transmisión.
               </p>
             </div>
 
             <div className="flex gap-2 flex-wrap" role="group" aria-label="Ordenar emisiones">
               {(
                 [
+                  { id: 'viewers', label: 'Mayor audiencia' },
                   { id: 'recent', label: 'Más recientes' },
                   { id: 'ads', label: 'Más anuncios' },
-                  { id: 'viewers', label: 'Mayor audiencia' },
                 ] as const
               ).map((chip) => {
                 const isActive = sortBy === chip.id;
@@ -946,7 +1101,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
           </div>
 
           {/* Desktop Column Headers */}
-          <div className="hidden lg:grid grid-cols-[minmax(0,2.6fr)_110px_130px_minmax(0,1.7fr)_56px] gap-5 pt-7 pb-2.5 px-6 text-[13px] tracking-[0.06em] uppercase text-[#666666] font-medium">
+          <div className="hidden lg:grid grid-cols-[minmax(0,1fr)_105px_130px_240px_52px] xl:grid-cols-[minmax(0,1fr)_110px_135px_260px_52px] gap-5 pt-7 pb-2.5 px-6 text-[13px] tracking-[0.06em] uppercase text-[#666666] font-medium">
             <span>Emisión</span>
             <span>Anuncios</span>
             <span>Audiencia prom.</span>
@@ -978,7 +1133,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
               {[0, 1, 2, 3].map((idx) => (
                 <div
                   key={idx}
-                  className="bg-white rounded-[24px] px-6 py-5 animate-pulse grid grid-cols-1 lg:grid-cols-[minmax(0,2.6fr)_110px_130px_minmax(0,1.7fr)_56px] gap-5 items-center"
+                  className="bg-white rounded-[24px] px-6 py-5 animate-pulse grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_105px_130px_240px_52px] xl:grid-cols-[minmax(0,1fr)_110px_135px_260px_52px] gap-5 items-center"
                 >
                   <div className="flex items-center gap-3.5">
                     <div className="w-[52px] h-[52px] rounded-full bg-[#F1EEE9] shrink-0" />
@@ -1028,11 +1183,6 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                     ? `/brands/${encodeURIComponent(stream.stream_key)}?brand=${encodeURIComponent(activeBrandFilter)}`
                     : `/brands/${encodeURIComponent(stream.stream_key)}`;
 
-                  const brandsPreview = (stream.unique_brands || []).slice(0, 3);
-                  const extraBrandsCount = Math.max(
-                    0,
-                    (stream.unique_brands || []).length - brandsPreview.length
-                  );
                   const hasGovAds = streamHasGovernmentAds(stream);
                   const govBrands = getStreamGovernmentBrands(stream);
                   const govAdsTitle =
@@ -1071,7 +1221,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                           );
                         }
                       }}
-                      className="grid grid-cols-1 lg:grid-cols-[minmax(0,2.6fr)_110px_130px_minmax(0,1.7fr)_56px] gap-4 lg:gap-5 items-center rounded-[24px] px-5 py-4 lg:px-6 lg:py-[18px] bg-white text-[#111111] border border-transparent hover:bg-[#FAF7F3] hover:border-[#E4E0DA] transition-colors duration-150 cursor-pointer group"
+                      className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_105px_130px_240px_52px] xl:grid-cols-[minmax(0,1fr)_110px_135px_260px_52px] gap-4 lg:gap-5 items-center rounded-[24px] px-5 py-4 lg:px-6 lg:py-[18px] bg-white text-[#111111] border border-transparent hover:bg-[#FAF7F3] hover:border-[#E4E0DA] transition-colors duration-150 cursor-pointer group"
                     >
                       {/* Col 1: Emisión */}
                       <div className="flex gap-3.5 items-center min-w-0">
@@ -1136,7 +1286,7 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
                         </div>
 
                         <div>
-                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums text-[#111111]">
+                          <div className="text-[26px] lg:text-[30px] font-bold leading-none tabular-nums text-[#CC4700]">
                             {formatNumber(stream.avg_viewers)}
                           </div>
                           <div className="mt-1 text-[13px] text-[#555555]">
@@ -1147,33 +1297,14 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
 
                       {/* Col 4 & 5: Marcas + Compact Arrow Button */}
                       <div className="flex items-center justify-between gap-3 lg:contents">
-                        <div className="flex gap-1.5 flex-wrap min-w-0">
-                          {brandsPreview.map((brand) => (
-                            <button
-                              key={brand}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                trackEvent('open_brand_stream_detail', {
-                                  stream_key: stream.stream_key,
-                                  channel: stream.channel,
-                                  brand,
-                                  source: 'v2_home_brand_chip',
-                                });
-                                onNavigateBrandStream(stream.stream_key, { brand });
-                              }}
-                              className="rounded-full px-3 py-1.5 text-[13px] sm:text-[14px] font-medium transition-colors cursor-pointer max-w-[160px] truncate bg-[#F1EEE9] text-[#111111] hover:bg-[#FFE3D1] hover:text-[#7A2A00]"
-                              title={`Ver apariciones de ${brand}`}
-                            >
-                              {brand}
-                            </button>
-                          ))}
-                          {extraBrandsCount > 0 && (
-                            <span className="rounded-full px-2.5 py-1.5 text-[13px] font-medium tabular-nums bg-[#F7F5F2] text-[#555555]">
-                              +{extraBrandsCount}
-                            </span>
-                          )}
-                        </div>
+                        <TwoLineBrandChips
+                          brands={stream.unique_brands || []}
+                          streamKey={stream.stream_key}
+                          channel={stream.channel}
+                          onSelectBrand={(brand) =>
+                            onNavigateBrandStream(stream.stream_key, { brand })
+                          }
+                        />
 
                         {/* Compact Arrow CTA */}
                         <span
@@ -1191,15 +1322,27 @@ export const HomeV2Page: React.FC<HomeV2PageProps> = ({
 
               {!hasActiveFilter && filteredStreams.length > INITIAL_VISIBLE_ROWS && (
                 <div className="text-center mt-5">
-                  <button
-                    type="button"
-                    onClick={() => setShowAllRows((prev) => !prev)}
-                    className="inline-flex items-center justify-center bg-white hover:bg-[#F1EEE9] border border-[#E4E0DA] text-[#111111] font-semibold text-[15px] px-7 py-3.5 rounded-full transition-colors cursor-pointer"
-                  >
-                    {showAllRows
-                      ? 'Mostrar menos emisiones'
-                      : `Ver todas las emisiones (${formatNumber(filteredStreams.length)})`}
-                  </button>
+                  {hasChannelAdminToken() ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRows((prev) => !prev)}
+                      className="inline-flex items-center justify-center bg-white hover:bg-[#F1EEE9] border border-[#E4E0DA] text-[#111111] font-semibold text-[15px] px-7 py-3.5 rounded-full transition-colors cursor-pointer"
+                    >
+                      {showAllRows ? 'Mostrar menos emisiones' : 'Ver todas las emisiones'}
+                    </button>
+                  ) : (
+                    <a
+                      href="/contacto?motivo=emisiones"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        trackEvent('brands_view_all_cta_contact');
+                        onNavigateContact('Ver todas las emisiones');
+                      }}
+                      className="inline-flex items-center justify-center bg-white hover:bg-[#F1EEE9] border border-[#E4E0DA] text-[#111111] font-semibold text-[15px] px-7 py-3.5 rounded-full transition-colors cursor-pointer"
+                    >
+                      Ver todas las emisiones
+                    </a>
+                  )}
                 </div>
               )}
             </>

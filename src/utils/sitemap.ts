@@ -200,49 +200,101 @@ export async function getSitemapChannels(): Promise<SitemapChannelEntry[]> {
 }
 
 /**
- * Genera el documento XML completo del sitemap incluyendo todas las secciones y canales.
+ * Obtiene las emisiones medidas con marcas/PNTs para incluirlas en el sitemap (/brands/:stream_key).
+ */
+async function getSitemapBrandStreams(): Promise<Array<{ stream_key: string; lastmod?: string }>> {
+  const cached = getCachedResponse<Array<{ stream_key: string; lastmod?: string }>>('sitemap:brand-streams');
+  if (cached) {
+    return cached;
+  }
+
+  const pool = getPool();
+  if (!pool) {
+    return [];
+  }
+
+  try {
+    const res = await listMeasuredBrandStreams();
+    const seen = new Set<string>();
+    const items: Array<{ stream_key: string; lastmod?: string }> = [];
+
+    for (const s of res?.streams || []) {
+      const key = String(s.stream_key || s.video_id || '').trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+
+      const rawDate = s.analyzed_at || s.scrape_date || s.start_date;
+      let lastmod: string | undefined;
+      if (rawDate) {
+        const parsed = new Date(rawDate);
+        if (!Number.isNaN(parsed.getTime())) {
+          lastmod = parsed.toISOString().split('T')[0];
+        }
+      }
+
+      items.push({ stream_key: key, lastmod });
+    }
+
+    setCachedResponse('sitemap:brand-streams', items, 300_000);
+    return items;
+  } catch (err: any) {
+    console.warn('[sitemap] Skipping measured brand streams due to error:', err?.message);
+    return [];
+  }
+}
+
+/**
+ * Genera el documento XML completo del sitemap incluyendo las secciones activas,
+ * canales monitoreados (/channel/@handle) y auditorías de emisiones medidas (/brands/:stream_key).
  */
 export async function generateSitemapXml(baseUrl: string): Promise<string> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const nowIso = new Date().toISOString().split('T')[0];
 
   const staticSections = [
-    { path: '/', changefreq: 'always', priority: '1.0' },
+    { path: '/', changefreq: 'hourly', priority: '1.0' },
+    { path: '/brands/ranking', changefreq: 'hourly', priority: '0.9' },
     { path: '/ranking', changefreq: 'always', priority: '0.9' },
     { path: '/channels', changefreq: 'hourly', priority: '0.9' },
-    { path: '/streams', changefreq: 'hourly', priority: '0.9' },
-    { path: '/brands/ranking', changefreq: 'hourly', priority: '0.9' },
-    { path: '/superchats', changefreq: 'hourly', priority: '0.8' },
-    { path: '/usuarios', changefreq: 'hourly', priority: '0.8' },
-    { path: '/face-off', changefreq: 'daily', priority: '0.8' },
     { path: '/contacto', changefreq: 'monthly', priority: '0.6' },
   ];
 
-  const channels = await getSitemapChannels();
+  const [channels, brandStreams] = await Promise.all([
+    getSitemapChannels(),
+    getSitemapBrandStreams(),
+  ]);
 
   const urlEntries: string[] = [];
+  const seenLocs = new Set<string>();
 
-  // 1. Secciones principales
-  for (const section of staticSections) {
-    const loc = section.path === '/' ? `${cleanBase}/` : `${cleanBase}${section.path}`;
+  const pushUrl = (loc: string, lastmod: string, changefreq: string, priority: string) => {
+    if (seenLocs.has(loc)) return;
+    seenLocs.add(loc);
     urlEntries.push(`  <url>
     <loc>${escapeXml(loc)}</loc>
-    <lastmod>${nowIso}</lastmod>
-    <changefreq>${section.changefreq}</changefreq>
-    <priority>${section.priority}</priority>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>${changefreq}</changefreq>
+    <priority>${priority}</priority>
   </url>`);
+  };
+
+  // 1. Secciones principales actuales
+  for (const section of staticSections) {
+    const loc = section.path === '/' ? `${cleanBase}/` : `${cleanBase}${section.path}`;
+    pushUrl(loc, nowIso, section.changefreq, section.priority);
   }
 
-  // 2. Páginas individuales de cada canal (/channel/@handle)
+  // 2. Páginas individuales de emisiones medidas con marcas (/brands/:stream_key)
+  for (const item of brandStreams) {
+    const loc = `${cleanBase}/brands/${encodeURIComponent(item.stream_key)}`;
+    pushUrl(loc, item.lastmod || nowIso, 'daily', '0.8');
+  }
+
+  // 3. Páginas individuales de cada canal (/channel/@handle)
   for (const ch of channels) {
     const handle = ch.channel.startsWith('@') ? ch.channel : `@${ch.channel}`;
     const loc = `${cleanBase}/channel/${encodeURI(handle)}`;
-    urlEntries.push(`  <url>
-    <loc>${escapeXml(loc)}</loc>
-    <lastmod>${nowIso}</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.8</priority>
-  </url>`);
+    pushUrl(loc, nowIso, 'hourly', '0.8');
   }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -261,6 +313,8 @@ export function generateRobotsTxt(baseUrl: string): string {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return `User-agent: *
 Allow: /
+Disallow: /old
+Disallow: /v2
 
 Sitemap: ${cleanBase}/sitemap.xml
 `;
@@ -291,14 +345,10 @@ function buildPrerenderShell(mainHtml: string): string {
         <nav class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4" aria-label="Navegación principal">
           <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
           <div class="flex flex-wrap gap-4 text-sm font-medium text-gray-700">
-            <a href="/">Home</a>
+            <a href="/">Emisiones medidas</a>
             <a href="/brands/ranking">Marcas</a>
             <a href="/ranking">Ranking en vivo</a>
             <a href="/channels">Canales</a>
-            <a href="/streams">Streams</a>
-            <a href="/superchats">Superchats</a>
-            <a href="/face-off">Face-Off</a>
-            <a href="/usuarios">Usuarios</a>
           </div>
         </nav>
       </header>
@@ -381,11 +431,10 @@ export async function resolveRouteSeoMeta(
         <nav class="max-w-6xl mx-auto flex items-center justify-between">
           <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
           <div class="flex gap-4 text-sm font-medium text-gray-700">
-            <a href="/">Home</a>
+            <a href="/">Emisiones medidas</a>
+            <a href="/brands/ranking">Marcas</a>
+            <a href="/ranking">Ranking en vivo</a>
             <a href="/channels">Canales</a>
-            <a href="/streams">Streams</a>
-            <a href="/superchats">Superchats</a>
-            <a href="/face-off">Face-Off</a>
           </div>
         </nav>
       </header>
@@ -573,11 +622,10 @@ export async function resolveRouteSeoMeta(
         <nav class="max-w-6xl mx-auto flex items-center justify-between">
           <a href="/" class="text-xl font-black text-gray-900">${escapeHtmlAttrServer(SITE_NAME)}</a>
           <div class="flex gap-4 text-sm font-medium text-gray-700">
-            <a href="/">Home</a>
+            <a href="/">Emisiones medidas</a>
+            <a href="/brands/ranking">Marcas</a>
+            <a href="/ranking">Ranking en vivo</a>
             <a href="/channels">Canales</a>
-            <a href="/streams">Streams</a>
-            <a href="/superchats">Superchats</a>
-            <a href="/face-off">Face-Off</a>
           </div>
         </nav>
       </header>
